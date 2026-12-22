@@ -22,6 +22,8 @@ A handoff file is plain Markdown in the project root, next to `CLAUDE.md`. It ho
 
 An optional `## Next step` section names the next concrete action.
 
+A line that holds only template placeholders, such as `- [ ] <next step>`, counts as empty. So does a quote line (`> ...`), which templates use for guidance.
+
 ## Profiles
 
 A profile fits the handoff to the kind of project. It adds sections; it never removes a core section. Templates are in [templates/](templates/).

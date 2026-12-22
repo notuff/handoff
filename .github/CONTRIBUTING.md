@@ -22,4 +22,24 @@ Thanks for helping. This project is at an early stage, so the most useful contri
 2. Make the change. Keep templates and `SPEC.md` in step with each other.
 3. Open a pull request and fill in the template.
 
+## Working on the checker
+
+The checker, `handoff-check`, is written in Go with no outside dependencies. Its source is in `checker/`:
+
+- `internal/check/`: the Markdown parser, the config reader, the rules and the reporter
+- `internal/hook/`: the SessionStart and Stop hooks, and the Stop hook's cache
+- `testdata/`: one folder per rule with passing and failing fixtures (see `checker/testdata/README.md`)
+
+Test, then build the binary for your platform into `bin/dist/`, where `bin/handoff-check` looks for it:
+
+```
+cd checker
+go test ./...
+go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
+```
+
+`<os>` is `windows`, `darwin` or `linux`; `<arch>` is `amd64` or `arm64`. Then check the plugin with `claude plugin validate .` from the repo root, and try it with `claude --plugin-dir .`.
+
+A new rule needs a `pass` and a `fail` fixture; the tests fail without them. Keep the version in `.claude-plugin/plugin.json` and in `checker/main.go` the same: CI checks this.
+
 By contributing, you agree that your contribution is licensed under the [MIT License](../LICENSE).

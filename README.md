@@ -1,6 +1,6 @@
 # handoff
 
-> Early stage: the format (`SPEC.md`) and the templates are ready, the plugin itself is not built yet. Feedback on the format is welcome.
+> Early stage: version 0.0.1. The format (`SPEC.md`) may still change. Feedback is welcome.
 
 A Claude Code plugin that keeps an agent's two memory files in good shape:
 
@@ -9,19 +9,72 @@ A Claude Code plugin that keeps an agent's two memory files in good shape:
 
 Hooks load and check the files at the right moments. A skill closes a task by moving the lasting notes into `CLAUDE.md` and resetting `HANDOFF.md`. Under the plugin sits a small checker, plain code rather than a prompt, so its rules give the same answer every time and also run in git hooks and CI.
 
-## Planned for 0.0.1
+## What it does
 
-- `/handoff:init`: create `HANDOFF.md` from the template and add the session section to `CLAUDE.md`.
-- SessionStart hook: put `HANDOFF.md` in front of every new session.
-- Stop hook: run the checker and report errors once.
-- `handoff-check`: the checker with twelve core rules, including a secret scan that cannot be switched off.
+- `/handoff:init` creates `HANDOFF.md` from a template (profiles `coding` and `general`), adds the session section to `CLAUDE.md`, and can keep both files out of git through `.git/info/exclude`. It never overwrites a file.
+- `/handoff:done` moves the notes under "Still to move" into the right place in `CLAUDE.md`, after you approve the change, then resets `HANDOFF.md`.
+- The **SessionStart hook** puts `HANDOFF.md` in front of every new session, with the check result on top.
+- The **Stop hook** checks both files when Claude finishes an answer. It is silent when nothing changed, reports each finding once, and never loops.
+- `handoff-check` is the checker the hooks use. Run it yourself, in a git hook, or in CI.
 
-## Install (once released)
+```
+$ handoff-check
+handoff-check: 1 error, 1 warning
+  HANDOFF.md:5   warn   H004 Last updated is 9 days old (2026-12-13), but "Working on" is still filled
+  HANDOFF.md:31  error  H007 "Still to move" has 4 items, but "Working on" is empty: move them into CLAUDE.md (/handoff:done)
+```
+
+## Rules
+
+`handoff-check rules` lists them. Errors mean context will be lost or leaked; warnings mean the file is drifting.
+
+| Id | Rule | Severity |
+| --- | --- | --- |
+| S001 | No tokens, keys, passwords or private keys in `HANDOFF.md` or `CLAUDE.md`. Cannot be switched off; never prints the secret. | error |
+| H001 | `HANDOFF.md` exists next to `CLAUDE.md` | error |
+| H002 | The six core sections are present | error |
+| H003 | "Last updated" has a valid date (YYYY-MM-DD) | error |
+| H004 | "Last updated" is not older than `stale_days` (7) while "Working on" is filled | warn |
+| H005 | The file stays under `max_lines` (120) | warn |
+| H006 | No log of dated entries (three or more lines that start with a date) | warn |
+| H007 | "Still to move" is empty when "Working on" is empty | error |
+| H008 | Every item under "Open" is a checkbox | warn |
+| C001 | `CLAUDE.md` holds the "Working across sessions" section | warn |
+| P001 | No email addresses, phone numbers or denylisted names in a tracked `CLAUDE.md` or `HANDOFF.md` | error |
+| P002 | `CLAUDE.md` and `HANDOFF.md` are ignored by git when `private = true` | error |
+| K001–K005 | Coding profile: the branch exists and is checked out, "Uncommitted changes" agrees with `git status`, "Tests" names a command and a date, key files exist | warn |
+
+## Configuration
+
+None is needed. An optional `.handoff.toml` in the project changes the defaults:
+
+```toml
+private = true      # CLAUDE.md and HANDOFF.md stay out of git (rule P002)
+stale_days = 7
+max_lines = 120
+
+[rules]
+H006 = "off"        # "off", "warn" or "error"; S001 cannot be changed
+
+[secrets]
+allow = ["<SHA-256 of a false positive>"]   # never the value itself
+```
+
+Personal settings, such as names that must never reach a public repo, go in `~/.config/handoff/config.toml`:
+
+```toml
+[privacy]
+denylist = ["my real name", "my employer"]
+```
+
+## Install
 
 ```
 /plugin marketplace add notuff/handoff
 /plugin install handoff@handoff
 ```
+
+Then run `/handoff:init` in a project. On Windows, the hooks need Git Bash, which Claude Code uses for hooks when it is installed.
 
 ## Contributing
 
