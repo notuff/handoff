@@ -1,0 +1,27 @@
+{
+  "description": "Loads HANDOFF.md at session start and checks HANDOFF.md and CLAUDE.md when Claude stops.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook stop --mode block",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

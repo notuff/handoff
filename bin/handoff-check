@@ -1,0 +1,36 @@
+#!/bin/sh
+# Runs the handoff-check binary built for this platform, from bin/dist/.
+# Build it with: cd checker && go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
+# The Stop hook runs this after every answer, so it starts no subprocesses
+# when the shell already knows the platform (bash sets OSTYPE and HOSTTYPE).
+case "$0" in
+  */*) dir=${0%/*} ;;
+  *) dir=. ;;
+esac
+
+ostype=${OSTYPE:-$(uname -s)}
+case "$ostype" in
+  linux* | Linux*) os=linux ;;
+  darwin* | Darwin*) os=darwin ;;
+  msys* | cygwin* | win* | MINGW* | MSYS* | CYGWIN* | Windows_NT) os=windows ;;
+  *) os=unknown ;;
+esac
+
+hosttype=${HOSTTYPE:-$(uname -m)}
+case "$hosttype" in
+  x86_64 | amd64) arch=amd64 ;;
+  arm64 | aarch64) arch=arm64 ;;
+  *) arch=unknown ;;
+esac
+
+ext=""
+[ "$os" = windows ] && ext=".exe"
+bin="$dir/dist/handoff-check-$os-$arch$ext"
+
+if [ ! -f "$bin" ]; then
+  echo "handoff-check: no checker binary for $os-$arch (looked for bin/dist/handoff-check-$os-$arch$ext)." >&2
+  echo "handoff-check: reinstall the plugin, or build it from checker/ (see .github/CONTRIBUTING.md)." >&2
+  exit 1
+fi
+
+exec "$bin" "$@"
