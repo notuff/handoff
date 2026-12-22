@@ -22,10 +22,11 @@ jobs:
         working-directory: checker
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: checker/go.mod
+          cache: false # no dependencies, so nothing to cache
       - name: gofmt
         if: runner.os == 'Linux'
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -44,10 +45,11 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: checker/go.mod
+          cache: false # no dependencies, so nothing to cache
       - name: Build for Windows, macOS and Linux
         working-directory: checker
         run: |
@@ -66,7 +68,7 @@ jobs:
           chmod +x bin/handoff-check bin/dist/handoff-check-linux-amd64
           bin/handoff-check version
           bin/handoff-check rules
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: handoff-check
           path: bin/dist/
@@ -79,10 +81,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: handoff-check
           path: bin/dist
