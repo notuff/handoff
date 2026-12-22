@@ -1,6 +1,6 @@
 # handoff
 
-> Working name. The public name is not chosen yet.
+> Early stage: the format (`SPEC.md`) and the templates are ready, the plugin itself is not built yet. Feedback on the format is welcome.
 
 A Claude Code plugin that keeps an agent's two memory files in good shape:
 
