@@ -1,6 +1,6 @@
 ---
 name: done
-description: Close the current task. Moves every item under "Still to move" in HANDOFF.md into the right place in CLAUDE.md, shows the change and applies it after the user's yes, then resets HANDOFF.md to the empty template and runs the checker. Use when the user says the task is done, asks to close or reset the handoff, or runs /handoff:done.
+description: Close the current task. Moves every item under "Still to move" in HANDOFF.md into the right place in CLAUDE.md, shows the change and applies it after the user's yes, then resets HANDOFF.md to the empty template and runs the checker. Use when the user says the task is done, asks to close or reset the handoff, or runs /handoff:done; also use it on your own when every item under "Open" is ticked and the work is finished, or when a handoff hook asks you to.
 ---
 
 # /handoff:done

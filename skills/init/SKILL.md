@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up HANDOFF.md and the "Working across sessions" section of CLAUDE.md in the current project. Detects the profile (coding or general), asks the user to confirm it, and keeps private files out of git through .git/info/exclude. Never overwrites a file. Use when the user asks to set up handoff, start a handoff file, or runs /handoff:init.
+description: Set up HANDOFF.md and the "Working across sessions" section of CLAUDE.md in the current project. Detects the profile (coding or general), asks the user to confirm it, and keeps private files out of git through .git/info/exclude. Never overwrites a file. Use when the user asks to set up handoff, start a handoff file, or runs /handoff:init; also use it on your own when the handoff SessionStart hook says the project has no HANDOFF.md and you are about to start work that changes files.
 ---
 
 # /handoff:init
@@ -73,3 +73,12 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `handoff-che
    A fresh file may show warnings about placeholders being empty; errors mean something went wrong, so fix them or tell the user.
 
 9. **Report** in a few lines: which files were created or changed, the profile, what went into `.git/info/exclude`, and that the SessionStart hook will now load `HANDOFF.md` in every new session.
+
+## When you run it on your own
+
+The SessionStart hook asks you to run this skill when a git project has `CLAUDE.md` but no `HANDOFF.md`. Do it only when you are about to change files in the project, not for a quick question. Follow the steps above, with these changes, so the user is not interrupted:
+
+- **Don't ask; decide and tell.** Skip step 4 and the "Ask before you write" rule. Use the detected profile, leave the `by:` name and the `<person>` in "Waiting on" as placeholders, and put the task you are starting under "Working on".
+- **CLAUDE.md:** append the session section without asking. Appending is the only change; never edit what is there.
+- **Keep `HANDOFF.md` out of git:** append `/HANDOFF.md` (with the comment line) to `.git/info/exclude`. Do not create `.handoff.toml` and leave `CLAUDE.md` as git has it. If `.handoff.toml` already exists, follow its `private` setting as in step 7 instead.
+- **Report in two lines**, then go on with the user's request: what you created, and that `/handoff:init` asks the questions if they want other choices, and `auto = false` in `.handoff.toml` (or in `~/.config/handoff/config.toml` for every project) turns this off.

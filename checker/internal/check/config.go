@@ -13,6 +13,7 @@ import (
 type Config struct {
 	Lang           string
 	Private        bool
+	Auto           bool // the hooks ask the agent to set up, update and close the handoff
 	StaleDays      int
 	MaxLines       int
 	LastingHeading string
@@ -25,6 +26,7 @@ type Config struct {
 func Defaults() Config {
 	return Config{
 		Lang:           "en",
+		Auto:           true,
 		StaleDays:      7,
 		MaxLines:       120,
 		LastingHeading: "## Lasting notes",
@@ -100,6 +102,12 @@ func (c *Config) apply(file string, t map[string]map[string]any) []string {
 		case "private":
 			if b, ok := v.(bool); ok {
 				c.Private = b
+			} else {
+				bad(k)
+			}
+		case "auto":
+			if b, ok := v.(bool); ok {
+				c.Auto = b
 			} else {
 				bad(k)
 			}

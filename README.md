@@ -24,6 +24,16 @@ handoff-check: 1 error, 1 warning
   HANDOFF.md:31  error  H007 "Still to move" has 4 items, but "Working on" is empty: move them into CLAUDE.md (/handoff:done)
 ```
 
+### Claude runs it for you
+
+You don't have to remember the commands. With `auto` on (the default), the hooks ask Claude to:
+
+- **keep `HANDOFF.md` current:** after a new commit, or after changed files in a coding project, that `HANDOFF.md` doesn't cover yet, the Stop hook asks Claude once to update it. That's at most once per commit, so it doesn't nag after every answer, and a session that hits its usage limit leaves a handoff the next one can use.
+- **close a finished task:** when every item under "Open" is ticked, Claude runs `/handoff:done`. It still shows you the change to `CLAUDE.md` and waits for your yes.
+- **set up new projects:** in a git project that has a `CLAUDE.md` but no `HANDOFF.md`, Claude runs `/handoff:init` before it starts changing files, keeps `HANDOFF.md` out of git, and tells you what it created. Run `/handoff:init` yourself to choose the settings.
+
+Set `auto = false` in `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project, to turn this off. The Stop hook asks only in its default `block` mode.
+
 ## Rules
 
 `handoff-check rules` lists them. Errors mean context will be lost or leaked; warnings mean the file is drifting.
@@ -50,6 +60,7 @@ None is needed. An optional `.handoff.toml` in the project changes the defaults:
 
 ```toml
 private = true      # CLAUDE.md and HANDOFF.md stay out of git (rule P002)
+auto = true         # the hooks ask Claude to set up, update and close the handoff
 stale_days = 7
 max_lines = 120
 

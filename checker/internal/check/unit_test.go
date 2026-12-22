@@ -130,3 +130,50 @@ allow = [
 		t.Fatal("want an error for a number array")
 	}
 }
+
+func TestAutoSetting(t *testing.T) {
+	if !Defaults().Auto {
+		t.Fatal("auto must be on by default")
+	}
+	tables, err := parseTOML("auto = false\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Defaults()
+	if problems := c.apply("x.toml", tables); len(problems) > 0 || c.Auto {
+		t.Fatalf("auto = false not applied: %v, %v", c.Auto, problems)
+	}
+	tables, _ = parseTOML("auto = \"no\"\n")
+	if problems := c.apply("x.toml", tables); len(problems) != 1 {
+		t.Fatalf("want one problem for a string, got %v", problems)
+	}
+}
+
+func TestOpenItems(t *testing.T) {
+	doc := func(open string) *Project {
+		text := "# H\n\n## Working on\nA task.\n\n## Open\n" + open + "\n\n## Code state\n- none\n"
+		return &Project{Handoff: ParseDoc(HandoffFile, []byte(text), true)}
+	}
+	cases := []struct {
+		open         string
+		todo, ticked int
+		done         bool
+	}{
+		{"- [ ] <next step, with the file it touches>", 0, 0, false},
+		{"- [ ] Draft.\n- [x] Outline.", 1, 1, false},
+		{"- [x] Draft.\n- [X] Outline.\n  - [ ] a sub-step does not count", 0, 2, true},
+		{"- Draft.", 0, 0, false},
+		{"```\n- [ ] in code\n```\n- [x] Draft.", 0, 1, true},
+	}
+	for _, c := range cases {
+		p := doc(c.open)
+		todo, ticked := p.OpenItems()
+		if todo != c.todo || ticked != c.ticked || p.AllTicked() != c.done {
+			t.Errorf("%q: got %d open, %d ticked, done %v", c.open, todo, ticked, p.AllTicked())
+		}
+	}
+	empty := &Project{Handoff: ParseDoc(HandoffFile, []byte("# H\n\n## Working on\n<the task>\n\n## Open\n- [x] Draft.\n"), true)}
+	if empty.AllTicked() {
+		t.Error(`all ticked but "Working on" empty: not a finished task`)
+	}
+}

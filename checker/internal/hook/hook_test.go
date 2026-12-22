@@ -215,3 +215,242 @@ func TestSessionStartSilentWithoutHandoff(t *testing.T) {
 		t.Fatalf("want no output, got %s, %v", out, err)
 	}
 }
+
+// repo is a git repository whose HEAD and working tree the test sets. Its
+// State has the shape of `git status --porcelain=v2 --branch`.
+type repo struct {
+	check.NoGit
+	head  string
+	dirty bool
+}
+
+func (r *repo) IsRepo() bool { return true }
+func (r *repo) State() string {
+	s := "# branch.oid " + r.head + "\n# branch.head main\n"
+	if r.dirty {
+		s += "1 .M N... 100644 100644 100644 0 0 notes.md\n"
+	}
+	return s
+}
+
+func withRepo(env Env) (Env, *repo) {
+	r := &repo{head: "c1"}
+	env.Git = r
+	return env, r
+}
+
+func reason(m map[string]any) string {
+	s, _ := m["reason"].(string)
+	return s
+}
+
+func asksUpdate(m map[string]any) bool {
+	return m["decision"] == "block" && strings.Contains(reason(m), "Update HANDOFF.md")
+}
+
+func asksClose(m map[string]any) bool {
+	return m["decision"] == "block" && strings.Contains(reason(m), "/handoff:done")
+}
+
+const clean = "Write the notes."
+
+func TestStopAsksForUpdateOncePerCommit(t *testing.T) {
+	env, r := withRepo(setup(t, handoff(clean, "- A fact.", "- A trap.")))
+	if m := stop(t, env, false); m != nil {
+		t.Fatalf("first run only records the state: got %v", m)
+	}
+	r.head = "c2"
+	if m := stop(t, env, false); !asksUpdate(m) {
+		t.Fatalf("new commit: want an update request, got %v", m)
+	}
+	r.dirty = true // more work on the same commit: already asked for c2
+	if m := stop(t, env, false); m != nil {
+		t.Fatalf("same commit: want no output, got %v", m)
+	}
+	r.head, r.dirty = "c3", false
+	if m := stop(t, env, false); !asksUpdate(m) {
+		t.Fatalf("next commit: want an update request, got %v", m)
+	}
+	write(t, env.Root, "HANDOFF.md", handoff("Notes written, now the summary.", "- A fact.", "- A trap."))
+	if m := stop(t, env, false); m != nil {
+		t.Fatalf("handoff updated: want no output, got %v", m)
+	}
+	r.dirty = true
+	if m := stop(t, env, false); !asksUpdate(m) {
+		t.Fatalf("uncommitted work after the update: want a request, got %v", m)
+	}
+}
+
+func TestStopNoUpdateRequestWhenHandoffChangesWithTheWork(t *testing.T) {
+	env, r := withRepo(setup(t, handoff(clean, "- A fact.", "- A trap.")))
+	stop(t, env, false)
+	r.head = "c2"
+	write(t, env.Root, "HANDOFF.md", handoff("Notes written.", "- A fact.", "- A trap."))
+	if m := stop(t, env, false); m != nil {
+		t.Fatalf("handoff changed in the same turn: want no output, got %v", m)
+	}
+}
+
+func TestStopUpdateRequestWaitsWhileActive(t *testing.T) {
+	env, r := withRepo(setup(t, handoff(clean, "- A fact.", "- A trap.")))
+	stop(t, env, false)
+	r.head = "c2"
+	if m := stop(t, env, true); m != nil {
+		t.Fatalf("already continuing for a Stop hook: want no output, got %v", m)
+	}
+	r.head = "c3"
+	if m := stop(t, env, false); !asksUpdate(m) {
+		t.Fatalf("the request was not lost: want it now, got %v", m)
+	}
+}
+
+func TestStopUpdateRequestJoinsAFindingBlock(t *testing.T) {
+	env, r := withRepo(setup(t, handoff(clean, "- A fact.", "- A trap.")))
+	stop(t, env, false)
+	r.head = "c2"
+	write(t, env.Root, "CLAUDE.md", "# P\n") // C001, a warning
+	m := stop(t, env, false)
+	if !asksUpdate(m) || !strings.Contains(reason(m), "C001") {
+		t.Fatalf("want one block with the request and the C001 warning, got %v", m)
+	}
+}
+
+func TestStopAutoOff(t *testing.T) {
+	env, r := withRepo(setup(t, handoff(clean, "- A fact.", "- A trap.")))
+	write(t, env.Root, ".handoff.toml", "auto = false\n")
+	stop(t, env, false)
+	r.head = "c2"
+	if m := stop(t, env, false); m != nil {
+		t.Fatalf("auto = false: want no output, got %v", m)
+	}
+}
+
+func TestStopWarnModeDoesNotAsk(t *testing.T) {
+	env, r := withRepo(setup(t, handoff(clean, "- A fact.", "- A trap.")))
+	env.Mode = Warn
+	stop(t, env, false)
+	r.head = "c2"
+	if m := stop(t, env, false); m != nil {
+		t.Fatalf("warn mode cannot ask the agent: want no output, got %v", m)
+	}
+}
+
+func TestStopAsksToCloseOnce(t *testing.T) {
+	ticked := strings.Replace(handoff(clean, "- A fact.", "- A trap."), "- [ ] Draft.", "- [x] Draft.", 1)
+	env, r := withRepo(setup(t, ticked))
+	if m := stop(t, env, false); !asksClose(m) {
+		t.Fatalf("every item ticked: want a request to close, got %v", m)
+	}
+	r.head = "c2"
+	m := stop(t, env, false)
+	if !asksUpdate(m) || asksClose(m) {
+		t.Fatalf("close was asked for this file already: want only the update request, got %v", m)
+	}
+}
+
+func TestStopNoCloseWithoutTask(t *testing.T) {
+	text := strings.Replace(handoff("<the task>", "", "- A trap."), "- [ ] Draft.", "- [x] Draft.", 1)
+	env, _ := withRepo(setup(t, text))
+	if m := stop(t, env, false); asksClose(m) {
+		t.Fatalf(`"Working on" is empty: want no request to close, got %v`, m)
+	}
+}
+
+func sessionContext(t *testing.T, env Env) string {
+	t.Helper()
+	out, err := SessionStart(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out == nil {
+		return ""
+	}
+	return decode(t, out)["hookSpecificOutput"].(map[string]any)["additionalContext"].(string)
+}
+
+func TestSessionStartAsksToInit(t *testing.T) {
+	env, _ := withRepo(setup(t, ""))
+	ctx := sessionContext(t, env)
+	if !strings.Contains(ctx, "run /handoff:init yourself") {
+		t.Fatalf("git project with CLAUDE.md and no HANDOFF.md: want an init request, got %q", ctx)
+	}
+	if _, err := os.Stat(filepath.Join(env.Root, ".handoff")); err == nil {
+		t.Fatal("cache written in a project that does not use handoff yet")
+	}
+}
+
+func TestSessionStartNoInitOutsideGitOrWithoutClaude(t *testing.T) {
+	env := setup(t, "") // not a repo
+	if ctx := sessionContext(t, env); ctx != "" {
+		t.Fatalf("not a git repo: want nothing, got %q", ctx)
+	}
+	env, _ = withRepo(setup(t, ""))
+	os.Remove(filepath.Join(env.Root, "CLAUDE.md"))
+	if ctx := sessionContext(t, env); ctx != "" {
+		t.Fatalf("no CLAUDE.md: want nothing, got %q", ctx)
+	}
+}
+
+func TestSessionStartInitAutoOff(t *testing.T) {
+	env, _ := withRepo(setup(t, ""))
+	env.GlobalConfig = filepath.Join(t.TempDir(), "config.toml")
+	write(t, filepath.Dir(env.GlobalConfig), "config.toml", "auto = false\n")
+	if ctx := sessionContext(t, env); ctx != "" {
+		t.Fatalf("auto = false: want nothing, got %q", ctx)
+	}
+	write(t, env.Root, ".handoff.toml", "auto = false\n")
+	if ctx := sessionContext(t, env); !strings.Contains(ctx, "Suggest /handoff:init") {
+		t.Fatalf("project uses handoff, auto off: want a suggestion, got %q", ctx)
+	}
+}
+
+func TestSessionStartAsksToClose(t *testing.T) {
+	ticked := strings.Replace(handoff(clean, "- A fact.", "- A trap."), "- [ ] Draft.", "- [x] Draft.", 1)
+	env, r := withRepo(setup(t, ticked))
+	if ctx := sessionContext(t, env); !strings.Contains(ctx, "/handoff:done") {
+		t.Fatalf("every item ticked: want a close request, got %q", ctx)
+	}
+	r.head = "c2"
+	if m := stop(t, env, false); asksClose(m) {
+		t.Fatalf("SessionStart asked already: want no second close request, got %v", m)
+	}
+}
+
+func TestCheapHead(t *testing.T) {
+	root := t.TempDir()
+	dot := filepath.Join(root, ".git")
+	if err := os.MkdirAll(filepath.Join(dot, "refs", "heads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dot, "HEAD", "ref: refs/heads/main\n")
+	if got := cheapHead(root); got != "" {
+		t.Fatalf("unborn branch: want \"\", got %q", got)
+	}
+	write(t, dot, "packed-refs", "# pack-refs with: peeled fully-peeled sorted\naaa111 refs/heads/main\nbbb222 refs/tags/v1\n")
+	if got := cheapHead(root); got != "aaa111" {
+		t.Fatalf("packed ref: got %q", got)
+	}
+	write(t, filepath.Join(dot, "refs", "heads"), "main", "ccc333\n")
+	if got := cheapHead(root); got != "ccc333" {
+		t.Fatalf("loose ref: got %q", got)
+	}
+	write(t, dot, "HEAD", "ddd444\n")
+	if got := cheapHead(root); got != "ddd444" {
+		t.Fatalf("detached HEAD: got %q", got)
+	}
+}
+
+func TestStopSeesCommitsWithoutStartingGit(t *testing.T) {
+	env := setup(t, handoff(clean, "- A fact.", "- A trap.")) // general profile
+	heads := filepath.Join(env.Root, ".git", "refs", "heads")
+	if err := os.MkdirAll(heads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(env.Root, ".git"), "HEAD", "ref: refs/heads/main\n")
+	write(t, heads, "main", "c1\n")
+	stop(t, env, false)
+	write(t, heads, "main", "c2\n") // a commit that leaves the index alone
+	if m := stop(t, env, false); !asksUpdate(m) {
+		t.Fatalf("new commit on the branch: want an update request, got %v", m)
+	}
+}

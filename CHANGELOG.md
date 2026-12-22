@@ -4,6 +4,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- The hooks ask Claude to use the plugin by itself (`auto = true`, the default). The Stop hook asks once per new commit, or after changed files in a coding project, to update `HANDOFF.md` when it does not cover the work yet. When every item under "Open" is ticked, it asks Claude to run `/handoff:done`, which still waits for your yes. In a git project with a `CLAUDE.md` but no `HANDOFF.md`, SessionStart asks Claude to run `/handoff:init` before it changes files.
+- `auto = false` in `.handoff.toml` or `~/.config/handoff/config.toml` turns this off.
+
+### Changed
+
+- `/handoff:init` has a mode for when Claude runs it by itself: it uses the detected profile, appends the session section to `CLAUDE.md`, keeps only `HANDOFF.md` out of git, and reports what it did instead of asking first.
+- The "Working across sessions" section now asks for an update after a commit or other real progress.
+
 ### Fixed
 
 - The marketplace installs the plugin over https instead of SSH, so installing works on networks that block SSH to GitHub.

@@ -75,6 +75,36 @@ func (p *Project) Profile() string {
 	return f[0]
 }
 
+// WorkingFilled reports whether "Working on" names a task.
+func (p *Project) WorkingFilled() bool { return workingFilled(p) }
+
+// OpenItems counts the top-level checkboxes under "Open" that are still open
+// and those that are ticked. Placeholder lines and code do not count.
+func (p *Project) OpenItems() (open, ticked int) {
+	s := p.Handoff.Section("Open")
+	if s == nil {
+		return 0, 0
+	}
+	for _, ln := range s.Body {
+		if ln.InCode || !checkboxRe.MatchString(ln.Text) || !meaningful(ln.Text) {
+			continue
+		}
+		if strings.Contains(strings.ToLower(ln.Text), "[x]") {
+			ticked++
+		} else {
+			open++
+		}
+	}
+	return open, ticked
+}
+
+// AllTicked reports whether the task looks finished: "Working on" is filled
+// and every item under "Open" is ticked.
+func (p *Project) AllTicked() bool {
+	open, ticked := p.OpenItems()
+	return open == 0 && ticked > 0 && p.WorkingFilled()
+}
+
 func (p *Project) exists(rel string) bool {
 	path := rel
 	if !filepath.IsAbs(rel) {
