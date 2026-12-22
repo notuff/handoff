@@ -7,7 +7,11 @@
   "plugins": [
     {
       "name": "handoff",
-      "source": "./",
+      "source": {
+        "source": "github",
+        "repo": "notuff/handoff",
+        "ref": "release"
+      },
       "description": "Keeps CLAUDE.md and HANDOFF.md in shape across sessions and accounts."
     }
   ]

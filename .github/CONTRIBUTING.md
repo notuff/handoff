@@ -42,4 +42,8 @@ go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
 
 A new rule needs a `pass` and a `fail` fixture; the tests fail without them. Keep the version in `.claude-plugin/plugin.json` and in `checker/main.go` the same: CI checks this.
 
+## Releases
+
+`main` holds no binaries. Pushing a version tag (`v0.0.1`) makes CI build the checker for every platform, create a GitHub release, and add a commit to the `release` branch with the tagged tree plus `bin/dist/`. The marketplace points the plugin at `release`, so that is what users install. Never commit to `release` by hand.
+
 By contributing, you agree that your contribution is licensed under the [MIT License](../LICENSE).
