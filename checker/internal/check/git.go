@@ -11,8 +11,8 @@ import (
 type Git interface {
 	IsRepo() bool
 	BranchExists(name string) bool
-	Current() string  // checked-out branch, "" when HEAD is detached
-	Status() []string // `git status --porcelain=v1` lines
+	Current() string   // checked-out branch, "" when HEAD is detached
+	Changed() []string // paths of uncommitted files in the project
 	Tracked(path string) bool
 	Ignored(path string) bool
 }
@@ -23,7 +23,7 @@ type NoGit struct{}
 func (NoGit) IsRepo() bool             { return false }
 func (NoGit) BranchExists(string) bool { return false }
 func (NoGit) Current() string          { return "" }
-func (NoGit) Status() []string         { return nil }
+func (NoGit) Changed() []string        { return nil }
 func (NoGit) Tracked(string) bool      { return false }
 func (NoGit) Ignored(string) bool      { return false }
 
@@ -39,9 +39,17 @@ type FakeGit struct {
 func (f *FakeGit) IsRepo() bool                  { return true }
 func (f *FakeGit) BranchExists(name string) bool { return contains(f.Branches, name) }
 func (f *FakeGit) Current() string               { return f.CurrentRef }
-func (f *FakeGit) Status() []string              { return f.StatusList }
 func (f *FakeGit) Tracked(p string) bool         { return contains(f.TrackedList, p) }
 func (f *FakeGit) Ignored(p string) bool         { return contains(f.IgnoredList, p) }
+
+// Changed takes the paths from the fixture's `git status --porcelain=v1` lines.
+func (f *FakeGit) Changed() []string {
+	var out []string
+	for _, l := range f.StatusList {
+		out = append(out, l[3:])
+	}
+	return out
+}
 
 func contains(list []string, s string) bool {
 	for _, x := range list {
@@ -52,15 +60,16 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// RealGit asks the git command line. Results are computed once.
+// RealGit asks the git command line. Starting git is slow on some PCs, so it
+// asks each thing once, and takes what it can from State.
 type RealGit struct {
 	root    string
 	repo    *bool
+	state   *string
 	refs    []string
 	refsOK  bool
-	current *string
-	status  []string
-	statOK  bool
+	tracked []string
+	trackOK bool
 }
 
 // NewRealGit returns a Git for the repository at root.
@@ -73,9 +82,15 @@ func (g *RealGit) run(args ...string) (string, error) {
 }
 
 func (g *RealGit) IsRepo() bool {
+	if g.state != nil {
+		return *g.state != ""
+	}
 	if g.repo == nil {
-		out, err := g.run("rev-parse", "--is-inside-work-tree")
-		ok := err == nil && out == "true"
+		ok := false
+		if top, _ := GitDir(g.root); top != "" {
+			out, err := g.run("rev-parse", "--is-inside-work-tree")
+			ok = err == nil && out == "true"
+		}
 		g.repo = &ok
 	}
 	return *g.repo
@@ -84,6 +99,9 @@ func (g *RealGit) IsRepo() bool {
 func (g *RealGit) BranchExists(name string) bool {
 	if !g.IsRepo() {
 		return false
+	}
+	if name == g.Current() {
+		return true
 	}
 	if !g.refsOK {
 		out, _ := g.run("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
@@ -104,33 +122,70 @@ func (g *RealGit) BranchExists(name string) bool {
 	return false
 }
 
-func (g *RealGit) Current() string {
-	if g.current == nil {
-		out, _ := g.run("branch", "--show-current")
-		g.current = &out
-	}
-	return *g.current
-}
-
-func (g *RealGit) Status() []string {
-	if !g.statOK {
-		out, _ := g.run("status", "--porcelain=v1")
-		g.status = splitLines(out)
-		g.statOK = true
-	}
-	return g.status
-}
-
-// State returns HEAD, the branch and the working tree in one git call, for
-// the Stop hook's cache. It is "" outside a repository.
+// State returns HEAD, the branch and the working tree in one git call, as
+// `git status --porcelain=v2 --branch` with paths relative to root. It is ""
+// outside a repository.
 func (g *RealGit) State() string {
-	out, _ := g.run("-c", "core.quotepath=false", "status", "--porcelain=v2", "--branch")
+	if g.state == nil {
+		out := ""
+		if top, _ := GitDir(g.root); top != "" {
+			out, _ = g.run("-c", "core.quotepath=false", "-c", "status.relativePaths=true", "status", "--porcelain=v2", "--branch")
+			out = strings.ReplaceAll(out, "\r\n", "\n")
+		}
+		g.state = &out
+	}
+	return *g.state
+}
+
+func (g *RealGit) Current() string {
+	_, branch := Head(g.State())
+	return branch
+}
+
+func (g *RealGit) Changed() []string { return ChangedPaths(g.State()) }
+
+// Head returns the commit and the branch in a State. The commit is "" before
+// the first one, the branch when HEAD is detached.
+func Head(state string) (commit, branch string) {
+	for _, ln := range strings.Split(state, "\n") {
+		if v, ok := strings.CutPrefix(ln, "# branch.oid "); ok && v != "(initial)" {
+			commit = v
+		}
+		if v, ok := strings.CutPrefix(ln, "# branch.head "); ok && v != "(detached)" {
+			branch = v
+		}
+	}
+	return commit, branch
+}
+
+// ChangedPaths returns the uncommitted files in a State. Files outside the
+// project do not count.
+func ChangedPaths(state string) []string {
+	fields := map[byte]int{'1': 9, '2': 10, 'u': 11, '?': 2} // the path is the last
+	var out []string
+	for _, ln := range strings.Split(state, "\n") {
+		if ln == "" || fields[ln[0]] == 0 {
+			continue
+		}
+		f := strings.SplitN(ln, " ", fields[ln[0]])
+		if len(f) < fields[ln[0]] {
+			continue
+		}
+		path, _, _ := strings.Cut(f[len(f)-1], "\t") // a rename: new TAB old
+		if path = strings.Trim(path, `"`); !strings.HasPrefix(path, "../") {
+			out = append(out, path)
+		}
+	}
 	return out
 }
 
+// Tracked works for HANDOFF.md and CLAUDE.md, the files the rules ask about.
 func (g *RealGit) Tracked(p string) bool {
-	out, err := g.run("ls-files", "--", p)
-	return err == nil && out != ""
+	if !g.trackOK {
+		out, _ := g.run("ls-files", "--", HandoffFile, ClaudeFile)
+		g.tracked, g.trackOK = splitLines(out), true
+	}
+	return contains(g.tracked, p)
 }
 
 func (g *RealGit) Ignored(p string) bool {

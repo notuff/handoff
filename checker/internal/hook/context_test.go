@@ -95,9 +95,13 @@ func TestTwoChatsInOneProjectAreAskedOnceEach(t *testing.T) {
 
 func TestOffloadRequestIsHeldBackWhileContinuing(t *testing.T) {
 	s := newSession(t, open)
+	s.chat("a", 1000)
+	s.stop()
+	s.commit("notes.md")
+	s.want("commit", true, false)
 	s.chat("a", 160000)
 	s.in.StopHookActive = true
-	s.wantOffload("already continuing", false)
+	s.wantOffload("continuing because of our own request", false)
 	s.in.StopHookActive = false
 	s.wantOffload("next normal stop", true)
 }

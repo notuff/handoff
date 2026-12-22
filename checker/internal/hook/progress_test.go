@@ -516,3 +516,36 @@ func TestCheapHead(t *testing.T) {
 		}
 	}
 }
+
+// Another Stop hook, such as a /goal, can keep the agent going for hours.
+// Every Stop is then marked as "already continuing", but not because of us.
+func TestRequestsComeThroughWhileAnotherHookKeepsClaudeGoing(t *testing.T) {
+	s := newSession(t, open)
+	s.in = Input{SessionID: "a", StopHookActive: true}
+	s.want("nothing new", silent, silent)
+	s.commit("notes.md")
+	s.want("new commit", true, false)
+	s.commit("notes.md")
+	s.want("never twice in a row", silent, silent)
+	s.want("the held-back request", true, false)
+	s.want("nothing new", silent, silent)
+
+	s.commit("notes.md")
+	s.want("commit", true, false)
+	s.commit("notes.md")
+	s.in.SessionID = "b"
+	s.want("another chat was not the one we kept going", true, false)
+}
+
+func TestNewErrorBlocksWhileAnotherHookKeepsClaudeGoing(t *testing.T) {
+	s := newSession(t, open)
+	s.in = Input{SessionID: "a", StopHookActive: true}
+	s.stop()
+	s.handoff(handoff("", fact, trap)) // H007
+	if m := s.stop(); m["decision"] != "block" {
+		t.Fatalf("new error: got %v", m)
+	}
+	if m := s.stop(); m != nil {
+		t.Fatalf("reported once: got %v", m)
+	}
+}

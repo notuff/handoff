@@ -176,9 +176,8 @@ func reflogCommits(path string, from int64) (revs []string, merged bool) {
 // changes, "" when there is none. The handoff's own files do not count.
 func workMark(root, state string) string {
 	var b strings.Builder
-	for _, ln := range strings.Split(state, "\n") {
-		path := statusPath(ln)
-		if path == "" || strings.HasPrefix(path, "../") || check.OwnFile(path) {
+	for _, path := range check.ChangedPaths(state) {
+		if check.OwnFile(path) {
 			continue
 		}
 		b.WriteString(path)
@@ -188,21 +187,6 @@ func workMark(root, state string) string {
 		return ""
 	}
 	return hash([]byte(b.String()))
-}
-
-// statusPath returns the path on a line of `git status --porcelain=v2`, ""
-// on a header line.
-func statusPath(ln string) string {
-	fields := map[byte]int{'1': 9, '2': 10, 'u': 11, '?': 2}
-	if ln == "" || fields[ln[0]] == 0 {
-		return ""
-	}
-	f := strings.SplitN(ln, " ", fields[ln[0]])
-	if len(f) < fields[ln[0]] {
-		return ""
-	}
-	path, _, _ := strings.Cut(f[len(f)-1], "\t") // a rename: new TAB old
-	return strings.Trim(path, `"`)
 }
 
 // stamp writes the size and time of a file. Git lists a new folder without

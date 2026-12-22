@@ -25,6 +25,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The secret scan showed the first four characters of a password. It now shows only the fixed prefix of a known token, such as `ghp_`.
 - The secret scan no longer reports a path or URL that says where a secret is kept, such as `Secret: docs/ACCESS.md`.
 - In a subfolder with its own `CLAUDE.md`, the checker and the hooks now find the project's `HANDOFF.md`.
+- In a project in a subfolder of a git repository, `HANDOFF.md` itself and files outside the project no longer count as uncommitted changes (rule K003).
+- The Stop hook keeps working while another hook, such as a `/goal`, keeps Claude going. It still never blocks twice in a row itself.
+- In a coding project the Stop hook usually starts git once, instead of up to seven times.
 - The Stop hook no longer starts git in folders that do not use handoff, which saves about 0.3 seconds per answer on a slow PC.
 - The marketplace installs the plugin over https instead of SSH, so installing works on networks that block SSH to GitHub.
 

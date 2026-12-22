@@ -35,7 +35,7 @@ type Mode string
 
 const (
 	// Block asks the agent to fix new errors before it stops, once: never
-	// while the agent is already continuing because of a Stop hook.
+	// twice in a row.
 	Block Mode = "block"
 	// Warn only shows new findings to the user.
 	Warn Mode = "warn"
@@ -75,6 +75,7 @@ type Cache struct {
 	Reported []string          `json:"reported"`
 	Progress *Progress         `json:"progress,omitempty"`
 	Chats    []chatMark        `json:"chats,omitempty"`
+	Blocked  string            `json:"blocked,omitempty"` // chat whose last Stop this hook blocked
 }
 
 // gitSnap is the git state of one hook run, read once.
@@ -133,19 +134,12 @@ func snapGit(env Env) gitSnap {
 		}
 	}
 	if !ok {
-		state := strings.ReplaceAll(env.Git.State(), "\r\n", "\n")
+		state := env.Git.State()
 		g.hash = hash([]byte(state))
 		if coding {
 			g.work = workMark(env.Root, state)
 		}
-		for _, ln := range strings.Split(state, "\n") {
-			if v, ok := strings.CutPrefix(ln, "# branch.oid "); ok && v != "(initial)" {
-				g.head = v
-			}
-			if v, ok := strings.CutPrefix(ln, "# branch.head "); ok && v != "(detached)" {
-				g.branch = v
-			}
-		}
+		g.head, g.branch = check.Head(state)
 	}
 	if _, dot := check.GitDir(env.Root); dot != "" {
 		g.logPath = filepath.Join(dot, "logs", "HEAD")
@@ -269,7 +263,7 @@ func exists(root, name string) bool {
 }
 
 func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
-	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats}
+	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats, Blocked: old.Blocked}
 	for _, f := range fs {
 		c.Reported = append(c.Reported, f.Key)
 		if f.Rule == "S001" {
@@ -285,14 +279,13 @@ func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
 //   - The rules run only when their input changed since the last run (other
 //     hashes) or a secret was found then, and only findings not reported
 //     before are reported. S001 is reported on every Stop until it is gone.
-//   - A new error blocks the stop once in Block mode; while the agent is
-//     already continuing because of a Stop hook it never blocks, so the hook
-//     cannot loop.
+//   - A new error blocks the stop once in Block mode. The hook never blocks
+//     twice in a row, so it cannot loop.
 //   - With auto on (the default) and in Block mode, it also asks the agent
 //     to update HANDOFF.md after work it does not cover yet (see due), and to
 //     run /handoff:done once when every item under "Open" is ticked, and to
 //     move the state of a big chat into HANDOFF.md (see offload). A
-//     request that is due while the agent is already continuing comes at the
+//     request that is due while the agent continues because of this hook comes at the
 //     next Stop.
 func Stop(env Env, in Input) ([]byte, error) {
 	if !exists(env.Root, check.HandoffFile) && !exists(env.Root, check.ConfigFile) {
@@ -306,7 +299,10 @@ func Stop(env Env, in Input) ([]byte, error) {
 	if mode == "" {
 		mode = Mode(p.Config.StopMode)
 	}
-	mayBlock := mode == Block && !in.StopHookActive
+	// The agent may be continuing because of another hook, such as a /goal
+	// that keeps it going for hours. Only our own block holds us back.
+	ours := in.StopHookActive && (in.SessionID == "" || in.SessionID == old.Blocked)
+	mayBlock := mode == Block && !ours
 
 	next, changed := old, false
 	var fresh []check.Finding
@@ -350,6 +346,14 @@ func Stop(env Env, in Input) ([]byte, error) {
 			next.Progress, changed = &pr, true
 		}
 	}
+	errs, _ := check.Counts(fresh)
+	blocks := mayBlock && errs > 0 || len(asks) > 0
+	if blocks && next.Blocked != in.SessionID {
+		next.Blocked, changed = in.SessionID, true
+	}
+	if !blocks && in.SessionID != "" && next.Blocked == in.SessionID {
+		next.Blocked, changed = "", true
+	}
 	var saveErr error
 	if changed {
 		saveErr = saveCache(env.Root, next)
@@ -358,7 +362,6 @@ func Stop(env Env, in Input) ([]byte, error) {
 		return nil, saveErr
 	}
 
-	errs, _ := check.Counts(fresh)
 	body := check.Text(fresh) + adviceFor(fresh)
 	var out any
 	switch {
@@ -427,8 +430,8 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 		return nil, nil
 	}
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
+	g := snapGit(env) // first, so that the rules can use its git status
 	findings := check.Run(p)
-	g := snapGit(env)
 	ins := inputs(env, g)
 	old := loadCache(env.Root)
 	pr := follow(old.Progress, ins["handoff"], g, env.Now)

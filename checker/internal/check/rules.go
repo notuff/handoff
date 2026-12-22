@@ -325,36 +325,35 @@ func digits(s string) int {
 	return n
 }
 
-// P001: personal data in files tracked by git.
+// P001: personal data in files tracked by git. It reads the text first: most
+// files hold none, and then git need not start.
 func checkP001(p *Project, r *reporter) {
-	if !p.Git.IsRepo() {
-		return
-	}
 	for _, d := range docs(p) {
-		if !d.Exists || !p.Git.Tracked(d.Name) {
-			continue
-		}
+		found := &reporter{rule: r.rule, sev: r.sev}
 		for _, ln := range d.Lines {
 			for _, e := range emailRe.FindAllString(ln.Text, -1) {
 				low := strings.ToLower(e)
 				if strings.Contains(low, "noreply") || strings.HasPrefix(low, "git@") {
 					continue
 				}
-				r.add(d.Name, ln.N, e, "email address in a file tracked by git: remove it or keep the file out of git")
+				found.add(d.Name, ln.N, e, "email address in a file tracked by git: remove it or keep the file out of git")
 			}
 			for _, re := range []*regexp.Regexp{intlPhoneRe, localPhoneRe} {
 				for _, ph := range re.FindAllString(ln.Text, -1) {
 					if n := digits(ph); n >= 9 && n <= 15 {
-						r.add(d.Name, ln.N, ph, "phone number in a file tracked by git: remove it or keep the file out of git")
+						found.add(d.Name, ln.N, ph, "phone number in a file tracked by git: remove it or keep the file out of git")
 					}
 				}
 			}
 			low := strings.ToLower(ln.Text)
 			for _, name := range p.Config.Denylist {
 				if name != "" && strings.Contains(low, strings.ToLower(name)) {
-					r.add(d.Name, ln.N, name, "name from the denylist in a file tracked by git: remove it or keep the file out of git")
+					found.add(d.Name, ln.N, name, "name from the denylist in a file tracked by git: remove it or keep the file out of git")
 				}
 			}
+		}
+		if len(found.out) > 0 && p.Git.Tracked(d.Name) {
+			r.out = append(r.out, found.out...)
 		}
 	}
 }
@@ -429,22 +428,13 @@ func checkK002(p *Project, r *reporter) {
 
 var noneRe = regexp.MustCompile(`(?i)^(?:none|nothing|no changes|no uncommitted|clean)\b`)
 
-// changedFiles is git status without the handoff's own files.
+// changedFiles are the uncommitted files, without the handoff's own files.
 func changedFiles(p *Project) []string {
 	var out []string
-	for _, l := range p.Git.Status() {
-		if len(l) < 4 {
-			continue
+	for _, path := range p.Git.Changed() {
+		if !OwnFile(path) {
+			out = append(out, path)
 		}
-		path := l[3:]
-		if i := strings.Index(path, " -> "); i >= 0 {
-			path = path[i+4:]
-		}
-		path = strings.Trim(path, `"`)
-		if OwnFile(path) {
-			continue
-		}
-		out = append(out, path)
 	}
 	return out
 }

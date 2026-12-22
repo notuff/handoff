@@ -18,7 +18,7 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `handoff-che
 
 ## Steps
 
-1. **Read both files** from the project root (`git rev-parse --show-toplevel`, or the current folder). If `HANDOFF.md` is missing, say so and suggest `/handoff:init`.
+1. **Read both files** from the project root: the nearest folder, from the current one up to the top of the git repository, that holds `HANDOFF.md`. If `HANDOFF.md` is missing, say so and suggest `/handoff:init`.
 
 2. **Run the checker** (`handoff-check`). On an S001 finding, stop and ask the user to remove the secret.
 
@@ -51,4 +51,4 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `handoff-che
 
 8. **Check again.** Run the checker. H007 ("Still to move" not empty while "Working on" is empty) must be gone. Report any finding that is left.
 
-9. **Report** in a few lines: how many items moved and under which headings, what was carried over, and that the handoff is reset. Remind the user that nothing was committed.
+9. **Report** in a few lines: how many items moved and under which headings, what was carried over, and that the handoff is reset. Remind the user that nothing was committed, and that `/clear` starts the next task with a small chat: what was worth keeping is in the files now.
