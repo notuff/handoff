@@ -11,7 +11,7 @@ Hooks load and check the files at the right moments. A skill closes a task by mo
 
 ## Status
 
-Idea stage, version 0.0.1 in progress. Nothing is installable yet. See [docs/DESIGN.md](docs/DESIGN.md) for the full design and [SPEC.md](SPEC.md) for the file format.
+Idea stage, version 0.0.1 in progress. Nothing is installable yet. See [SPEC.md](SPEC.md) for the file format and [templates/](templates/) for the handoff templates.
 
 ## Planned for 0.0.1
 
