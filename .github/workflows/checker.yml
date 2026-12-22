@@ -97,13 +97,16 @@ jobs:
       # Plugin installs copy the git repo, and main keeps no binaries. So each
       # version tag adds a commit to the release branch that holds the tagged
       # tree plus bin/dist/. marketplace.json points the plugin at that branch.
+      # The hooks start bin/handoff-check without a shell, and Windows cannot
+      # run that script: there it finds bin/handoff-check.exe.
       # The commit's parents are the previous release commit and the tag, so
       # the branch only moves forward and is never force-pushed.
       - name: Commit the binaries to the release branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f bin/dist
+          cp bin/dist/handoff-check-windows-amd64.exe bin/handoff-check.exe
+          git add -f bin/dist bin/handoff-check.exe
           for f in bin/dist/handoff-check-linux-* bin/dist/handoff-check-darwin-*; do
             git update-index --chmod=+x "$f"
           done

@@ -103,7 +103,7 @@ denylist = ["my real name", "my employer"]
 /plugin install handoff@handoff
 ```
 
-Then run `/handoff:init` in a project. On Windows, the hooks need Git Bash, which Claude Code uses for hooks when it is installed.
+Then run `/handoff:init` in a project. The plugin needs Claude Code 2.1.163 or later, and nothing else: the checker is one small program that comes with it, for Windows, macOS and Linux.
 
 ## Contributing
 

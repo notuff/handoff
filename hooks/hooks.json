@@ -6,7 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook session-start",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check",
+            "args": [
+              "hook",
+              "session-start"
+            ],
             "timeout": 10
           }
         ]
@@ -17,7 +21,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook pre-compact",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check",
+            "args": [
+              "hook",
+              "pre-compact"
+            ],
             "timeout": 10
           }
         ]
@@ -28,7 +36,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook stop",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check",
+            "args": [
+              "hook",
+              "stop"
+            ],
             "timeout": 10
           }
         ]

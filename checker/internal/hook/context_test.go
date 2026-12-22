@@ -56,7 +56,7 @@ func (s *session) chat(id string, tokens int) {
 func (s *session) wantOffload(when string, want bool) string {
 	s.T.Helper()
 	m := s.stop()
-	reason, _ := m["reason"].(string)
+	reason := request(m)
 	if got := strings.Contains(reason, "/clear"); got != want {
 		s.T.Fatalf("%s: want offload=%v, got %v", when, want, m)
 	}
@@ -203,7 +203,7 @@ func TestResumingAColdBigChat(t *testing.T) {
 
 func (s *session) preCompact() string {
 	s.T.Helper()
-	out, err := PreCompact(s.env)
+	out, err := PreCompact(s.env, s.in)
 	if err != nil {
 		s.T.Fatal(err)
 	}
@@ -246,6 +246,20 @@ func TestPreCompactStaysOutOfTheWay(t *testing.T) {
 			t.Errorf("%s: want nothing, got:\n%s", name, got)
 		}
 	}
+}
+
+// Subagents compact too. HANDOFF.md describes the work of the main chat.
+func TestCompactingSubagentIsLeftAlone(t *testing.T) {
+	s := newSession(t, ticked)
+	s.in = Input{SessionID: "a", AgentID: "agent-1", Source: "compact"}
+	if got := s.preCompact(); got != "" {
+		t.Errorf("PreCompact: want nothing, got:\n%s", got)
+	}
+	if got := s.sessionStart(); got != "" {
+		t.Errorf("SessionStart: want nothing, got:\n%s", got)
+	}
+	s.in.AgentID = ""
+	s.want("the offer to close was not used up", false, true)
 }
 
 func TestPreCompactFitsTheLimit(t *testing.T) {

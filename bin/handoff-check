@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the handoff-check binary built for this platform, from bin/dist/.
-# Build it with: cd checker && go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
+# On Windows, the hooks start bin/handoff-check.exe instead: they run without a
+# shell. Build it with: cd checker && go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
 # The Stop hook runs this after every answer, so it starts no subprocesses
 # when the shell already knows the platform (bash sets OSTYPE and HOSTTYPE).
 case "$0" in

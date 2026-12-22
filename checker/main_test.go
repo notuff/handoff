@@ -335,12 +335,53 @@ func TestHooksReadClaudeCodesInput(t *testing.T) {
 		t.Errorf("pre-compact: got %q", out)
 	}
 
-	var stop struct{ Decision, Reason string }
+	var stop struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
 	out = hook("stop", `, "permission_mode": "default", "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Done.", "background_tasks": [], "session_crons": []`)
 	if err := json.Unmarshal([]byte(out), &stop); err != nil {
 		t.Fatal(err)
 	}
-	if stop.Decision != "block" || !strings.Contains(stop.Reason, "180,000") {
+	if h := stop.HookSpecificOutput; h.HookEventName != "Stop" || !strings.Contains(h.AdditionalContext, "180,000") {
 		t.Errorf("stop: got %q", out)
+	}
+}
+
+// Claude Code starts the hooks without a shell (exec form), so that they also
+// work on Windows without Git Bash. "command" must then be a file: the script
+// bin/handoff-check, and next to it handoff-check.exe on Windows.
+func TestPluginHooksRun(t *testing.T) {
+	t.Setenv("HANDOFF_CONFIG", "")
+	data, err := os.ReadFile(filepath.Join("..", "hooks", "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string
+				Args    []string
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"SessionStart", "PreCompact", "Stop"} {
+		if len(file.Hooks[event]) != 1 || len(file.Hooks[event][0].Hooks) != 1 {
+			t.Fatalf("%s: want one hook", event)
+		}
+		h := file.Hooks[event][0].Hooks[0]
+		if h.Command != "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check" || len(h.Args) == 0 {
+			t.Errorf("%s: not in exec form: %q %q", event, h.Command, h.Args)
+			continue
+		}
+		var out, errOut bytes.Buffer
+		if code := run(h.Args, strings.NewReader(`{"cwd":`+jsonString(t.TempDir())+`}`), &out, &errOut); code != 0 || errOut.Len() > 0 {
+			t.Errorf("%s: exit %d, stderr %q", event, code, errOut.String())
+		}
 	}
 }

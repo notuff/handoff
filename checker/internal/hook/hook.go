@@ -22,6 +22,7 @@ type Input struct {
 	HookEventName  string `json:"hook_event_name"`
 	StopHookActive bool   `json:"stop_hook_active"`
 	SessionID      string `json:"session_id"`
+	AgentID        string `json:"agent_id"` // set when the hook runs for a subagent
 	TranscriptPath string `json:"transcript_path"`
 
 	// SessionStart only. The last two come when a chat is reopened.
@@ -375,9 +376,12 @@ func Stop(env Env, in Input) ([]byte, error) {
 		if len(fresh) > 0 {
 			body = "The check also found " + check.Summary(fresh) + ":\n" + body
 		}
+		// Keeps the agent going like a block, but is not shown as an error.
 		out = map[string]any{
-			"decision": "block",
-			"reason":   strings.Join(asks, "") + body + "Then finish as you meant to.",
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "Stop",
+				"additionalContext": strings.Join(asks, "") + body + "Then finish as you meant to.",
+			},
 		}
 	default:
 		out = map[string]any{
@@ -418,6 +422,9 @@ func adviceFor(fs []check.Finding) string {
 // work happened that HANDOFF.md does not cover, for example because the last
 // session hit its usage limit before it could write it down.
 func SessionStart(env Env, in Input) ([]byte, error) {
+	if in.AgentID != "" {
+		return nil, nil // a subagent that was compacted; the handoff is not about its work
+	}
 	if !exists(env.Root, check.HandoffFile) {
 		cfg, _ := check.LoadConfig(env.Root, env.GlobalConfig)
 		uses := exists(env.Root, check.ConfigFile)

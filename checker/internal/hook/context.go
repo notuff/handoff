@@ -162,7 +162,10 @@ const maxOffloaded = 8000
 // away. SessionStart loads HANDOFF.md again after that, so the summary need
 // not repeat it. When the file cannot be relied on it returns nothing, and
 // the summary stays complete.
-func PreCompact(env Env) ([]byte, error) {
+func PreCompact(env Env, in Input) ([]byte, error) {
+	if in.AgentID != "" {
+		return nil, nil // a subagent; the handoff is not about its work
+	}
 	data, err := os.ReadFile(filepath.Join(env.Root, check.HandoffFile))
 	if err != nil {
 		return nil, nil

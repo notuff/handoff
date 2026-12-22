@@ -27,7 +27,7 @@ Thanks for helping. This project is at an early stage, so the most useful contri
 The checker, `handoff-check`, is written in Go with no outside dependencies. Its source is in `checker/`:
 
 - `internal/check/`: the Markdown parser, the config reader, the rules and the reporter
-- `internal/hook/`: the SessionStart and Stop hooks, and the Stop hook's cache
+- `internal/hook/`: the SessionStart, PreCompact and Stop hooks, and their cache
 - `testdata/`: one folder per rule with passing and failing fixtures (see `checker/testdata/README.md`)
 
 Test, then build the binary for your platform into `bin/dist/`, where `bin/handoff-check` looks for it:
@@ -38,12 +38,12 @@ go test ./...
 go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
 ```
 
-`<os>` is `windows`, `darwin` or `linux`; `<arch>` is `amd64` or `arm64`. Then check the plugin with `claude plugin validate .` from the repo root, and try it with `claude --plugin-dir .`.
+`<os>` is `windows`, `darwin` or `linux`; `<arch>` is `amd64` or `arm64`. On Windows, build it to `../bin/handoff-check.exe` as well: Claude Code starts the hooks without a shell, so it cannot use the script there. Then check the plugin with `claude plugin validate .` from the repo root, and try it with `claude --plugin-dir .`.
 
 A new rule needs a `pass` and a `fail` fixture; the tests fail without them. Keep the version in `.claude-plugin/plugin.json` and in `checker/main.go` the same: CI checks this.
 
 ## Releases
 
-`main` holds no binaries. Before tagging, move the entries under "Unreleased" in `CHANGELOG.md` into a section for the new version, such as `## [0.0.2] - <date>`; CI uses that section as the release notes and fails the tag run without it. Pushing a version tag (`v0.0.1`) makes CI build the checker for every platform, create a GitHub release, and add a commit to the `release` branch with the tagged tree plus `bin/dist/`. The marketplace points the plugin at `release`, so that is what users install. Never commit to `release` by hand.
+`main` holds no binaries. Before tagging, move the entries under "Unreleased" in `CHANGELOG.md` into a section for the new version, such as `## [0.0.2] - <date>`; CI uses that section as the release notes and fails the tag run without it. Pushing a version tag (`v0.0.1`) makes CI build the checker for every platform, create a GitHub release, and add a commit to the `release` branch with the tagged tree plus the binaries. The marketplace points the plugin at `release`, so that is what users install. Never commit to `release` by hand.
 
 By contributing, you agree that your contribution is licensed under the [MIT License](../LICENSE).

@@ -16,11 +16,13 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- The plugin needs Claude Code 2.1.163 or later.
 - `/handoff:init` has a mode for when Claude runs it by itself: it creates only `HANDOFF.md`, with the detected profile, keeps it out of git, and tells you. It does not touch `CLAUDE.md`.
 - The "Working across sessions" section now asks for an update after a commit or other real progress.
 
 ### Fixed
 
+- On Windows, the hooks no longer need Git Bash. Without it, they failed after every answer. They also start faster now, because Claude Code runs the checker without a shell.
 - One line that could not be read made the checker ignore the whole `.handoff.toml`, including `private = true`. Now it skips and reports only that line.
 - The secret scan showed the first four characters of a password. It now shows only the fixed prefix of a known token, such as `ghp_`.
 - The secret scan no longer reports a path or URL that says where a secret is kept, such as `Secret: docs/ACCESS.md`.

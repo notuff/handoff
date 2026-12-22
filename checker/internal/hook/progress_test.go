@@ -156,13 +156,23 @@ func (s *session) stop() map[string]any {
 	return decode(s.T, out)
 }
 
+// request is what a Stop asks Claude to do besides fixing errors. It must not
+// look like an error to the user, so it is no "block" decision.
+func request(m map[string]any) string {
+	out, _ := m["hookSpecificOutput"].(map[string]any)
+	if out["hookEventName"] != "Stop" || m["decision"] != nil {
+		return ""
+	}
+	text, _ := out["additionalContext"].(string)
+	return text
+}
+
 // want runs a normal Stop and checks which requests it makes.
 func (s *session) want(when string, update, done bool) {
 	s.Helper()
 	m := s.stop()
-	reason, _ := m["reason"].(string)
-	gotUpdate := m["decision"] == "block" && strings.Contains(reason, "Update HANDOFF.md")
-	gotDone := m["decision"] == "block" && strings.Contains(reason, "/handoff:done")
+	gotUpdate := strings.Contains(request(m), "Update HANDOFF.md")
+	gotDone := strings.Contains(request(m), "/handoff:done")
 	if gotUpdate != update || gotDone != done {
 		s.Fatalf("%s: want update=%v done=%v, got %v", when, update, done, m)
 	}
@@ -399,9 +409,16 @@ func TestUpdateRequestJoinsAFindingBlock(t *testing.T) {
 	s.stop()
 	s.commit("notes.md")
 	write(t, s.env.Root, "CLAUDE.md", "# P\n") // C001, a warning
-	reason, _ := s.stop()["reason"].(string)
-	if !strings.Contains(reason, "Update HANDOFF.md") || !strings.Contains(reason, "C001") {
-		t.Fatalf("want one block with the request and C001, got %q", reason)
+	if got := request(s.stop()); !strings.Contains(got, "Update HANDOFF.md") || !strings.Contains(got, "C001") {
+		t.Fatalf("want one message with the request and C001, got %q", got)
+	}
+
+	s.commit("notes.md")
+	write(t, s.env.Root, ".handoff.toml", "max_lines = many\n") // C002, an error
+	m := s.stop()
+	reason, _ := m["reason"].(string)
+	if m["decision"] != "block" || !strings.Contains(reason, "Update HANDOFF.md") || !strings.Contains(reason, "C002") {
+		t.Fatalf("want one block with the request and C002, got %v", m)
 	}
 }
 
@@ -409,9 +426,8 @@ func TestUpdateRequestIsNotHiddenFromTheUser(t *testing.T) {
 	s := newSession(t, open)
 	s.stop()
 	s.commit("notes.md")
-	reason, _ := s.stop()["reason"].(string)
-	if strings.Contains(reason, "need not mention") || !strings.Contains(reason, "Tell the user") {
-		t.Fatalf("the user must hear about the edit: %q", reason)
+	if got := request(s.stop()); strings.Contains(got, "need not mention") || !strings.Contains(got, "Tell the user") {
+		t.Fatalf("the user must hear about the edit: %q", got)
 	}
 }
 

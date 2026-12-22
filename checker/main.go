@@ -203,7 +203,7 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 	case "session-start":
 		out, err = hook.SessionStart(env, in)
 	case "pre-compact":
-		out, err = hook.PreCompact(env)
+		out, err = hook.PreCompact(env, in)
 	case "stop":
 		out, err = hook.Stop(env, in)
 	default:
