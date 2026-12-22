@@ -2,4 +2,4 @@ blank_issues_enabled: false
 contact_links:
   - name: Report a security problem
     url: https://github.com/notuff/handoff/security/advisories/new
-    about: Please report vulnerabilities privately, not in a public issue.
+    about: Report vulnerabilities and code of conduct problems privately, not in a public issue.
