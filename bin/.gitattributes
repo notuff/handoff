@@ -1,3 +1,0 @@
-# The wrapper is a shell script: CRLF line endings would break it on Windows.
-handoff-check text eol=lf
-dist/* binary
