@@ -1,0 +1,89 @@
+name: checker
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: checker
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: checker/go.mod
+      - name: gofmt
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Same version in plugin.json and the checker
+        if: runner.os == 'Linux'
+        run: |
+          plugin=$(jq -r .version ../.claude-plugin/plugin.json)
+          checker=$(sed -n 's/^var version = "\(.*\)"$/\1/p' main.go)
+          echo "plugin.json: $plugin, checker: $checker"
+          test "$plugin" = "$checker"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then test "v$plugin" = "${GITHUB_REF_NAME}"; fi
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: checker/go.mod
+      - name: Build for Windows, macOS and Linux
+        working-directory: checker
+        run: |
+          version=$(jq -r .version ../.claude-plugin/plugin.json)
+          mkdir -p ../bin/dist
+          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            ext=""; [ "$os" = windows ] && ext=".exe"
+            out="../bin/dist/handoff-check-$os-$arch$ext"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$out" .
+            echo "built $out"
+          done
+          cd ../bin/dist && sha256sum handoff-check-* > SHA256SUMS && cat SHA256SUMS
+      - name: Smoke test the Linux binary through the wrapper
+        run: |
+          chmod +x bin/handoff-check bin/dist/handoff-check-linux-amd64
+          bin/handoff-check version
+          bin/handoff-check rules
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handoff-check
+          path: bin/dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: handoff-check
+          path: dist
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
