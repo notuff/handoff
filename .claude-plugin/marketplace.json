@@ -1,5 +1,6 @@
 {
   "name": "handoff",
+  "description": "Claude Code plugin that keeps CLAUDE.md and HANDOFF.md in shape across sessions and accounts.",
   "owner": {
     "name": "notuff"
   },

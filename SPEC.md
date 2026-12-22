@@ -87,3 +87,7 @@ claude plugin validate .
 ## Still to move to CLAUDE.md
 - Hooks must stay silent when there are no errors.
 ````
+
+## Secrets
+
+A handoff never holds secrets, in any profile: no tokens, API keys, passwords, private keys or connection strings with a password. Name the credential and who holds it instead. Tools that check the format report a secret as rule S001, an error that cannot be switched off, and never print the value itself.

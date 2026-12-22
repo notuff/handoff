@@ -2,6 +2,7 @@
 
 > Keep it short. Overwrite it; don't grow a log.
 > Task done? Move everything under "Still to move" into CLAUDE.md first, then reset this file.
+> Never write secrets here: name the credential and who holds it, not its value.
 
 **Last updated:** <YYYY-MM-DD HH:MM>, by: <account or person>
 **Profile:** data

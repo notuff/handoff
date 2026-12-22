@@ -14,14 +14,18 @@ Hooks load and check the files at the right moments. A skill closes a task by mo
 - `/handoff:init`: create `HANDOFF.md` from the template and add the session section to `CLAUDE.md`.
 - SessionStart hook: put `HANDOFF.md` in front of every new session.
 - Stop hook: run the checker and report errors once.
-- `handoff-check`: the checker with eleven rules.
+- `handoff-check`: the checker with twelve core rules, including a secret scan that cannot be switched off.
 
 ## Install (once released)
 
 ```
-/plugin marketplace add <owner>/handoff
-/plugin install handoff
+/plugin marketplace add notuff/handoff
+/plugin install handoff@handoff
 ```
+
+## Contributing
+
+Ideas, rule proposals and bug reports are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 ## Licence
 
