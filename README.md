@@ -7,7 +7,7 @@ A Claude Code plugin that keeps an agent's two memory files in good shape:
 - `CLAUDE.md` holds lasting context: layout, rules, decisions.
 - `HANDOFF.md` holds the state of the work in progress. It is overwritten, never grown into a log.
 
-Hooks load and check the files at the right moments. A skill closes a task by moving the lasting notes into `CLAUDE.md` and resetting `HANDOFF.md`. Under the plugin sits a small checker, plain code rather than a prompt, so its rules give the same answer every time and also run in git hooks and CI.
+Hooks load and check the files at the right moments. A skill closes a task by moving the lasting notes into `CLAUDE.md` and resetting `HANDOFF.md`. With the state in files, the chat itself can stay small. Under the plugin sits a small checker, plain code rather than a prompt, so its rules give the same answer every time and also run in git hooks and CI.
 
 ## What it does
 
@@ -27,12 +27,12 @@ handoff-check: 1 error, 1 warning
 
 ### Claude runs it for you
 
-You don't have to remember the commands. With `auto` on (the default), the hooks ask Claude to:
+You don't have to remember the commands. With `auto` on (the default), the hooks ask Claude to do it for you:
 
-- **keep `HANDOFF.md` current:** the Stop hook asks Claude to update it after a new commit that it doesn't cover yet, once per commit. In a coding project it also asks after changed files that aren't committed, at most every 20 minutes. Switching branches, pulling, and commits of only the handoff files don't count.
-- **say when it is behind:** if a session stopped before it could update `HANDOFF.md`, for example at its usage limit, the next session is told that work happened since and to check git first.
-- **close a finished task:** when every item under "Open" is ticked, Claude runs `/handoff:done`. It still shows you the change to `CLAUDE.md` and waits for your yes.
-- **set up new projects:** in a git project that has a `CLAUDE.md` but no `HANDOFF.md`, Claude creates `HANDOFF.md` before it starts changing files, keeps it out of git, and tells you. It doesn't touch `CLAUDE.md` or anything else: run `/handoff:init` yourself for the full setup.
+- **Keep `HANDOFF.md` current:** the Stop hook asks Claude to update it after a new commit that it doesn't cover yet, once per commit. In a coding project it also asks after changed files that aren't committed, at most every 20 minutes. Switching branches, pulling, and commits of only the handoff files don't count.
+- **Say when it is behind:** if a session stopped before it could update `HANDOFF.md`, for example at its usage limit, the next session is told that work happened since and to check git first.
+- **Close a finished task:** when every item under "Open" is ticked, Claude runs `/handoff:done`. It still shows you the change to `CLAUDE.md` and waits for your yes.
+- **Set up new projects:** in a git project that has a `CLAUDE.md` but no `HANDOFF.md`, Claude creates `HANDOFF.md` before it starts changing files, keeps it out of git, and tells you. It doesn't touch `CLAUDE.md` or anything else: run `/handoff:init` yourself for the full setup.
 
 ### Small chats, state in files
 
@@ -44,9 +44,13 @@ Every message you send makes Claude process the whole chat again. That is cheap 
 
 A plugin cannot clear a chat, so `/clear` stays yours to type. To measure a chat, the Stop hook reads the token counts in the session's transcript on your own disk; it keeps only that number and the session id, in `.handoff/`.
 
-### Settings for this
+### Turning it down
 
-Set `auto = false` in `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project, to make the hooks ask Claude for nothing. `offload_at = 0` turns off only the part about small chats. To make the Stop hook only show you what it finds, and never hold Claude back, set `stop_mode = "warn"`; it then asks Claude for nothing either.
+In `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project:
+
+- `auto = false`: the hooks ask Claude for nothing. They still load the handoff and report errors.
+- `offload_at = 0`: only the part about small chats is off.
+- `stop_mode = "warn"`: the Stop hook only shows you what it finds. It never keeps Claude going, so it asks for nothing either.
 
 ## Rules
 
