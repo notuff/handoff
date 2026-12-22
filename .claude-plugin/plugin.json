@@ -1,0 +1,10 @@
+{
+  "name": "handoff",
+  "version": "0.0.1",
+  "description": "Keeps CLAUDE.md and HANDOFF.md in shape: loads the handoff at session start, checks it on stop, and moves lasting notes when a task is done.",
+  "author": {
+    "name": "notuff"
+  },
+  "license": "MIT",
+  "keywords": ["handoff", "memory", "context", "sessions"]
+}

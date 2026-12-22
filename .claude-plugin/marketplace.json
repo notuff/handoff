@@ -1,0 +1,13 @@
+{
+  "name": "handoff",
+  "owner": {
+    "name": "notuff"
+  },
+  "plugins": [
+    {
+      "name": "handoff",
+      "source": "./",
+      "description": "Keeps CLAUDE.md and HANDOFF.md in shape across sessions and accounts."
+    }
+  ]
+}

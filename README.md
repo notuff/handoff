@@ -1,0 +1,32 @@
+# handoff
+
+> Working name. The public name is not chosen yet.
+
+A Claude Code plugin that keeps an agent's two memory files in good shape:
+
+- `CLAUDE.md` holds lasting context: layout, rules, decisions.
+- `HANDOFF.md` holds the state of the work in progress. It is overwritten, never grown into a log.
+
+Hooks load and check the files at the right moments. A skill closes a task by moving the lasting notes into `CLAUDE.md` and resetting `HANDOFF.md`. Under the plugin sits a small checker, plain code rather than a prompt, so its rules give the same answer every time and also run in git hooks and CI.
+
+## Status
+
+Idea stage, version 0.0.1 in progress. Nothing is installable yet. See [docs/DESIGN.md](docs/DESIGN.md) for the full design and [SPEC.md](SPEC.md) for the file format.
+
+## Planned for 0.0.1
+
+- `/handoff:init`: create `HANDOFF.md` from the template and add the session section to `CLAUDE.md`.
+- SessionStart hook: put `HANDOFF.md` in front of every new session.
+- Stop hook: run the checker and report errors once.
+- `handoff-check`: the checker with eleven rules.
+
+## Install (once released)
+
+```
+/plugin marketplace add <owner>/handoff
+/plugin install handoff
+```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
