@@ -5,6 +5,8 @@
   "author": {
     "name": "notuff"
   },
+  "homepage": "https://github.com/notuff/handoff",
+  "repository": "https://github.com/notuff/handoff",
   "license": "MIT",
   "keywords": ["handoff", "memory", "context", "sessions"]
 }
