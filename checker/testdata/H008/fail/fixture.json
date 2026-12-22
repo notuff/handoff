@@ -1,0 +1,7 @@
+{
+  "today": "2026-12-22",
+  "description": "An Open item without a checkbox.",
+  "expect": [
+    "H008"
+  ]
+}

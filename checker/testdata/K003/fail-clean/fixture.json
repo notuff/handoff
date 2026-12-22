@@ -1,0 +1,19 @@
+{
+  "today": "2026-12-22",
+  "git": {
+    "branches": [
+      "main",
+      "feat/retries"
+    ],
+    "current": "feat/retries",
+    "status": [
+      " M HANDOFF.md"
+    ],
+    "tracked": [],
+    "ignored": []
+  },
+  "description": "Names changes, but the tree is clean (changes to HANDOFF.md itself do not count).",
+  "expect": [
+    "K003"
+  ]
+}

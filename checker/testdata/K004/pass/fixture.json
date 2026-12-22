@@ -1,0 +1,14 @@
+{
+  "today": "2026-12-22",
+  "git": {
+    "branches": [
+      "main",
+      "feat/retries"
+    ],
+    "current": "feat/retries",
+    "status": [],
+    "tracked": [],
+    "ignored": []
+  },
+  "expect": []
+}

@@ -1,0 +1,7 @@
+{
+  "today": "2026-12-22",
+  "description": "CLAUDE.md without HANDOFF.md.",
+  "expect": [
+    "H001"
+  ]
+}

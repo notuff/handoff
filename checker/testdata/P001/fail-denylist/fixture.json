@@ -1,0 +1,20 @@
+{
+  "today": "2026-12-22",
+  "global_config": "global.toml",
+  "git": {
+    "branches": [
+      "main"
+    ],
+    "current": "main",
+    "status": [],
+    "tracked": [
+      "HANDOFF.md",
+      "CLAUDE.md"
+    ],
+    "ignored": []
+  },
+  "description": "A denylisted name (matched without case) in a tracked CLAUDE.md.",
+  "expect": [
+    "P001"
+  ]
+}

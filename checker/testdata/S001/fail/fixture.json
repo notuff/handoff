@@ -1,0 +1,10 @@
+{
+  "today": "2026-12-22",
+  "forbid_output": [
+    "AKIAIOSFODNN7EXAMPLE"
+  ],
+  "description": "An AWS access key in HANDOFF.md; the output must not show it.",
+  "expect": [
+    "S001"
+  ]
+}

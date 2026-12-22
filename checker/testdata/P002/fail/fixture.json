@@ -1,0 +1,18 @@
+{
+  "today": "2026-12-22",
+  "git": {
+    "branches": [
+      "main"
+    ],
+    "current": "main",
+    "status": [],
+    "tracked": [],
+    "ignored": [
+      "HANDOFF.md"
+    ]
+  },
+  "description": "private = true, but CLAUDE.md is not ignored by git.",
+  "expect": [
+    "P002"
+  ]
+}

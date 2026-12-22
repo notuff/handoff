@@ -1,0 +1,7 @@
+{
+  "today": "2026-12-22",
+  "description": "Last updated is not YYYY-MM-DD.",
+  "expect": [
+    "H003"
+  ]
+}

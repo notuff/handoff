@@ -1,0 +1,17 @@
+{
+  "today": "2026-12-22",
+  "git": {
+    "branches": [
+      "main",
+      "feat/retries"
+    ],
+    "current": "feat/retries",
+    "status": [],
+    "tracked": [],
+    "ignored": []
+  },
+  "description": "The branch in Working on does not exist (K002 is skipped then).",
+  "expect": [
+    "K001"
+  ]
+}

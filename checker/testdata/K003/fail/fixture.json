@@ -1,0 +1,19 @@
+{
+  "today": "2026-12-22",
+  "git": {
+    "branches": [
+      "main",
+      "feat/retries"
+    ],
+    "current": "feat/retries",
+    "status": [
+      " M src/client.go"
+    ],
+    "tracked": [],
+    "ignored": []
+  },
+  "description": "Says none, but git status shows a change.",
+  "expect": [
+    "K003"
+  ]
+}

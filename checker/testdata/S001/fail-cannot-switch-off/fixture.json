@@ -1,0 +1,10 @@
+{
+  "today": "2026-12-22",
+  "forbid_output": [
+    "AKIAIOSFODNN7EXAMPLE"
+  ],
+  "description": "S001 = off in the config is ignored.",
+  "expect": [
+    "S001"
+  ]
+}

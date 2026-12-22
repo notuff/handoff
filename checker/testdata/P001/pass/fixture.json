@@ -1,0 +1,19 @@
+{
+  "today": "2026-12-22",
+  "git": {
+    "branches": [
+      "main"
+    ],
+    "current": "main",
+    "status": [],
+    "tracked": [
+      "README.md"
+    ],
+    "ignored": [
+      "HANDOFF.md",
+      "CLAUDE.md"
+    ]
+  },
+  "description": "An email address, but HANDOFF.md is not tracked by git.",
+  "expect": []
+}

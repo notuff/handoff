@@ -1,0 +1,10 @@
+{
+  "today": "2026-12-22",
+  "forbid_output": [
+    "hunter2hunter2"
+  ],
+  "description": "A password assignment in CLAUDE.md.",
+  "expect": [
+    "S001"
+  ]
+}
