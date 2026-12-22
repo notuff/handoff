@@ -9,10 +9,6 @@ A Claude Code plugin that keeps an agent's two memory files in good shape:
 
 Hooks load and check the files at the right moments. A skill closes a task by moving the lasting notes into `CLAUDE.md` and resetting `HANDOFF.md`. Under the plugin sits a small checker, plain code rather than a prompt, so its rules give the same answer every time and also run in git hooks and CI.
 
-## Status
-
-Idea stage, version 0.0.1 in progress. Nothing is installable yet. See [SPEC.md](SPEC.md) for the file format and [templates/](templates/) for the handoff templates.
-
 ## Planned for 0.0.1
 
 - `/handoff:init`: create `HANDOFF.md` from the template and add the session section to `CLAUDE.md`.
