@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,13 @@ type Input struct {
 	Cwd            string `json:"cwd"`
 	HookEventName  string `json:"hook_event_name"`
 	StopHookActive bool   `json:"stop_hook_active"`
+	SessionID      string `json:"session_id"`
+	TranscriptPath string `json:"transcript_path"`
+
+	// SessionStart only. The last two come when a chat is reopened.
+	Source        string `json:"source"`
+	ContextTokens int    `json:"context_tokens"`
+	CacheExpired  bool   `json:"prompt_cache_likely_expired"`
 }
 
 // Mode says what the Stop hook does with a new error.
@@ -66,6 +74,7 @@ type Cache struct {
 	Secret   bool              `json:"secret"`
 	Reported []string          `json:"reported"`
 	Progress *Progress         `json:"progress,omitempty"`
+	Chats    []chatMark        `json:"chats,omitempty"`
 }
 
 // gitSnap is the git state of one hook run, read once.
@@ -259,8 +268,8 @@ func exists(root, name string) bool {
 	return err == nil
 }
 
-func newCache(in map[string]string, fs []check.Finding, prog *Progress) Cache {
-	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: prog}
+func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
+	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats}
 	for _, f := range fs {
 		c.Reported = append(c.Reported, f.Key)
 		if f.Rule == "S001" {
@@ -281,7 +290,8 @@ func newCache(in map[string]string, fs []check.Finding, prog *Progress) Cache {
 //     cannot loop.
 //   - With auto on (the default) and in Block mode, it also asks the agent
 //     to update HANDOFF.md after work it does not cover yet (see due), and to
-//     run /handoff:done once when every item under "Open" is ticked. A
+//     run /handoff:done once when every item under "Open" is ticked, and to
+//     move the state of a big chat into HANDOFF.md (see offload). A
 //     request that is due while the agent is already continuing comes at the
 //     next Stop.
 func Stop(env Env, in Input) ([]byte, error) {
@@ -311,13 +321,25 @@ func Stop(env Env, in Input) ([]byte, error) {
 				fresh = append(fresh, f)
 			}
 		}
-		next, changed = newCache(ins, findings, old.Progress), true
+		next, changed = newCache(ins, findings, old), true
 	}
 	var asks []string
 	if p.Handoff.Exists {
 		pr := follow(old.Progress, ins["handoff"], g, env.Now)
 		canAsk := p.Config.Auto && mayBlock
-		if what := due(env, p, &pr, g, canAsk); what != "" {
+		what := due(env, p, &pr, g, canAsk)
+		big := false
+		if limit := p.Config.OffloadAt; canAsk && limit > 0 {
+			tokens := chatTokens(in.TranscriptPath)
+			var marks []chatMark
+			if big, marks = offload(old.Chats, in.SessionID, tokens, limit); !slices.Equal(marks, old.Chats) {
+				next.Chats, changed = marks, true
+			}
+			if big {
+				asks = append(asks, fmt.Sprintf(askOffload, about(tokens)))
+			}
+		}
+		if what != "" && !big { // offloading updates HANDOFF.md too
 			asks = append(asks, fmt.Sprintf(askUpdate, what))
 		}
 		if canAsk && p.AllTicked() && pr.Closed != taskKey(p) {
@@ -367,9 +389,10 @@ func Stop(env Env, in Input) ([]byte, error) {
 }
 
 const (
-	askUpdate = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Overwrite it; don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
-	askClose  = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Run /handoff:done now: it shows the user the change to CLAUDE.md and waits for their yes before it resets HANDOFF.md. If more work on this task is coming, add it under \"Open\" instead.\n"
-	askInit   = "handoff: this project has no HANDOFF.md yet. Before you start work that changes files here (not for a quick question), run /handoff:init yourself, as its section \"When you run it on your own\" says, and tell the user in a line what you created.\n"
+	askUpdate  = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Overwrite it; don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
+	askOffload = "handoff: this chat holds %s. Move its state into HANDOFF.md now, so that a new session can carry on without this chat: the task and what the user asked for, what is done and the next step, decisions with their reasons, what was tried and failed, and under \"Key files\" the files to read (their paths, not their content). Overwrite it and keep it short. Then tell the user in a sentence or two that the state is in HANDOFF.md, and that /clear, now or before a longer break, carries on from it with a small chat. If you are in the middle of something that still needs this chat, tell them that instead.\n"
+	askClose   = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Run /handoff:done now: it shows the user the change to CLAUDE.md and waits for their yes before it resets HANDOFF.md. If more work on this task is coming, add it under \"Open\" instead.\n"
+	askInit    = "handoff: this project has no HANDOFF.md yet. Before you start work that changes files here (not for a quick question), run /handoff:init yourself, as its section \"When you run it on your own\" says, and tell the user in a line what you created.\n"
 
 	offerClose = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Offer the user to close it with /handoff:done before new work starts.\n"
 )
@@ -391,15 +414,15 @@ func adviceFor(fs []check.Finding) string {
 // under "Open" are all ticked gets an offer to close it. It also says when
 // work happened that HANDOFF.md does not cover, for example because the last
 // session hit its usage limit before it could write it down.
-func SessionStart(env Env) ([]byte, error) {
+func SessionStart(env Env, in Input) ([]byte, error) {
 	if !exists(env.Root, check.HandoffFile) {
 		cfg, _ := check.LoadConfig(env.Root, env.GlobalConfig)
 		uses := exists(env.Root, check.ConfigFile)
 		switch {
 		case cfg.Auto && (uses || exists(env.Root, check.ClaudeFile) && env.Git.IsRepo()):
-			return contextJSON(askInit)
+			return contextJSON(askInit, "")
 		case uses:
-			return contextJSON("handoff: this project uses handoff, but HANDOFF.md is missing. Suggest /handoff:init to the user.")
+			return contextJSON("handoff: this project uses handoff, but HANDOFF.md is missing. Suggest /handoff:init to the user.", "")
 		}
 		return nil, nil
 	}
@@ -407,13 +430,15 @@ func SessionStart(env Env) ([]byte, error) {
 	findings := check.Run(p)
 	g := snapGit(env)
 	ins := inputs(env, g)
-	pr := follow(loadCache(env.Root).Progress, ins["handoff"], g, env.Now)
+	old := loadCache(env.Root)
+	pr := follow(old.Progress, ins["handoff"], g, env.Now)
 	behind := uncovered(env, pr, g)
 	offer := p.Config.Auto && p.AllTicked() && pr.Closed != taskKey(p)
 	if offer {
 		pr.Closed = taskKey(p)
 	}
-	saveErr := saveCache(env.Root, newCache(ins, findings, &pr))
+	old.Progress = &pr
+	saveErr := saveCache(env.Root, newCache(ins, findings, old))
 
 	var b strings.Builder
 	secret := false
@@ -455,18 +480,28 @@ func SessionStart(env Env) ([]byte, error) {
 		b.WriteString("\n--- HANDOFF.md ---\n")
 		b.WriteString(text)
 	}
-	out, err := contextJSON(b.String())
+	msg := ""
+	if !secret {
+		msg = coldChat(p, in, behind)
+	}
+	out, err := contextJSON(b.String(), msg)
 	if err != nil {
 		return nil, err
 	}
 	return out, saveErr
 }
 
-func contextJSON(text string) ([]byte, error) {
-	return json.Marshal(map[string]any{
+// contextJSON is a SessionStart output: text for the agent, and a line for
+// the user unless it is "".
+func contextJSON(text, message string) ([]byte, error) {
+	out := map[string]any{
 		"hookSpecificOutput": map[string]any{
 			"hookEventName":     "SessionStart",
 			"additionalContext": text,
 		},
-	})
+	}
+	if message != "" {
+		out["systemMessage"] = message
+	}
+	return json.Marshal(out)
 }

@@ -14,6 +14,7 @@ Hooks load and check the files at the right moments. A skill closes a task by mo
 - `/handoff:init` creates `HANDOFF.md` from a template (profiles `coding` and `general`), adds the session section to `CLAUDE.md`, and can keep both files out of git through `.git/info/exclude`. It never overwrites a file.
 - `/handoff:done` moves the notes under "Still to move" into the right place in `CLAUDE.md`, after you approve the change, then resets `HANDOFF.md`.
 - The **SessionStart hook** puts `HANDOFF.md` in front of every new session, with the check result on top.
+- The **PreCompact hook** keeps the summary short when a chat is compacted.
 - The **Stop hook** checks both files when Claude finishes an answer. It is silent when nothing changed, reports each finding once, and never loops.
 - `handoff-check` is the checker the hooks use. Run it yourself, in a git hook, or in CI.
 
@@ -33,7 +34,19 @@ You don't have to remember the commands. With `auto` on (the default), the hooks
 - **close a finished task:** when every item under "Open" is ticked, Claude runs `/handoff:done`. It still shows you the change to `CLAUDE.md` and waits for your yes.
 - **set up new projects:** in a git project that has a `CLAUDE.md` but no `HANDOFF.md`, Claude creates `HANDOFF.md` before it starts changing files, keeps it out of git, and tells you. It doesn't touch `CLAUDE.md` or anything else: run `/handoff:init` yourself for the full setup.
 
-Set `auto = false` in `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project, to turn this off. To make the Stop hook only show you what it finds, and never hold Claude back, set `stop_mode = "warn"`; it then asks Claude for nothing either.
+### Small chats, state in files
+
+Every message you send makes Claude process the whole chat again. That is cheap while the chat is in the prompt cache, and slow and expensive once it has gone cold. With the state of the work in `HANDOFF.md`, the chat itself can stay small:
+
+- **Big chat:** at 150,000 tokens (`offload_at`), Claude is asked to move the state into `HANDOFF.md` and to tell you that `/clear` is safe. The next chat starts from the file. It asks again only after the chat grew by as much again.
+- **Compacting:** when Claude Code compacts a chat, because it is full, because you typed `/compact`, or because you have been away for a while, the plugin has the summary leave out what `HANDOFF.md` already says. The file is loaded again right after it.
+- **Reopening a cold chat:** if it is big, you see what it holds and that `/clear` carries on from `HANDOFF.md` instead.
+
+A plugin cannot clear a chat, so `/clear` stays yours to type. To measure a chat, the Stop hook reads the token counts in the session's transcript on your own disk; it keeps only that number and the session id, in `.handoff/`.
+
+### Settings for this
+
+Set `auto = false` in `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project, to make the hooks ask Claude for nothing. `offload_at = 0` turns off only the part about small chats. To make the Stop hook only show you what it finds, and never hold Claude back, set `stop_mode = "warn"`; it then asks Claude for nothing either.
 
 ## Rules
 
@@ -65,6 +78,7 @@ None is needed. An optional `.handoff.toml` in the project changes the defaults:
 private = true      # CLAUDE.md and HANDOFF.md stay out of git (rule P002)
 auto = true         # the hooks ask Claude to set up, update and close the handoff
 stop_mode = "block" # "warn": the Stop hook only shows findings
+offload_at = 150000 # tokens at which a chat is written down in HANDOFF.md; 0 is never
 stale_days = 7
 max_lines = 120
 

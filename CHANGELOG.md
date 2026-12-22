@@ -9,6 +9,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The hooks ask Claude to use the plugin by itself (`auto = true`, the default). The Stop hook asks to update `HANDOFF.md` when it does not cover the work yet: once per new commit, and in a coding project at most every 20 minutes for uncommitted files. Switching branches, pulling, and commits of only the handoff files do not count. When every item under "Open" is ticked, it asks Claude to run `/handoff:done`, which still waits for your yes. In a git project with a `CLAUDE.md` but no `HANDOFF.md`, SessionStart asks Claude to create `HANDOFF.md` before it changes files.
 - SessionStart says when commits were made or files were changed since `HANDOFF.md` last changed, instead of "checks clean".
 - `auto = false` in `.handoff.toml` or `~/.config/handoff/config.toml` turns this off.
+- Small chats, with the state in `HANDOFF.md`: at 150,000 tokens (`offload_at`) the Stop hook asks Claude to move the state of the chat into the file and to tell you that `/clear` is safe. A PreCompact hook has the summary of a compacted chat leave out what the file already says. When you reopen a big chat that is no longer cached, SessionStart says that `/clear` carries on from the file.
 - `stop_mode = "warn"` makes the Stop hook only show what it finds.
 - Rule C002 (error) reports a line in the settings files that cannot be read, and C003 (warning) a setting that does not exist.
 - The secret scan knows Stripe, GitLab, npm, PyPI, Hugging Face and SendGrid tokens.

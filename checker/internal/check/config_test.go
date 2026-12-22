@@ -34,6 +34,7 @@ private = true   # keep out of git
 auto = false
 stop_mode = "warn"
 stale_days = 14
+offload_at = 0
 lasting_heading = "## Notes # kept"
 
 [rules]
@@ -49,7 +50,7 @@ allow = [
 	if len(problems) > 0 {
 		t.Fatal(problems)
 	}
-	if !c.Private || c.Auto || c.StopMode != "warn" || c.StaleDays != 14 || c.LastingHeading != "## Notes # kept" {
+	if !c.Private || c.Auto || c.StopMode != "warn" || c.StaleDays != 14 || c.OffloadAt != 0 || c.LastingHeading != "## Notes # kept" {
 		t.Fatalf("top level: %+v", c)
 	}
 	if c.Rules["H006"] != "off" || c.Rules["P001"] != "warn" {
@@ -62,7 +63,7 @@ allow = [
 
 func TestDefaults(t *testing.T) {
 	c, problems := load(t, "")
-	if len(problems) > 0 || !c.Auto || c.StopMode != "block" || c.Private || c.StaleDays != 7 || c.MaxLines != 120 {
+	if len(problems) > 0 || !c.Auto || c.StopMode != "block" || c.OffloadAt != 150000 || c.Private || c.StaleDays != 7 || c.MaxLines != 120 {
 		t.Fatalf("got %+v, %v", c, problems)
 	}
 }
@@ -79,6 +80,7 @@ func TestConfigProblemsCostOnlyTheirOwnLine(t *testing.T) {
 		{"wrong type", `auto = "no"`, "2: auto"},
 		{"wrong mode", `stop_mode = "silent"`, "2: stop_mode"},
 		{"number out of range", `max_lines = 0`, "2: max_lines"},
+		{"negative size", `offload_at = -1`, "2: offload_at"},
 		{"unknown setting", `atuo = false`, "?2: "},
 		{"unclosed array", `allow = ["abc"`, "2: allow"},
 		{"unclosed string", `lang = "en`, "2: lang"},

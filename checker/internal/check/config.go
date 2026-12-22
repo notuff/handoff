@@ -15,6 +15,7 @@ type Config struct {
 	Private        bool
 	Auto           bool   // the hooks ask the agent to set up, update and close the handoff
 	StopMode       string // what the Stop hook does with an error: "block" or "warn"
+	OffloadAt      int    // tokens from which a chat is written down in HANDOFF.md; 0 for never
 	StaleDays      int
 	MaxLines       int
 	LastingHeading string
@@ -29,6 +30,7 @@ func Defaults() Config {
 		Lang:           "en",
 		Auto:           true,
 		StopMode:       "block",
+		OffloadAt:      150000,
 		StaleDays:      7,
 		MaxLines:       120,
 		LastingHeading: "## Lasting notes",
@@ -139,6 +141,11 @@ func (c *Config) set(s setting) (msg string, known bool) {
 			c.StopMode = str
 		}
 		return want(ok, `"block" or "warn"`)
+	case "offload_at":
+		if isNum && num >= 0 {
+			c.OffloadAt = num
+		}
+		return want(isNum && num >= 0, "a whole number of tokens, 0 for never")
 	case "stale_days":
 		if isNum && num > 0 {
 			c.StaleDays = num

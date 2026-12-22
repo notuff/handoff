@@ -181,7 +181,7 @@ func TestStopReportsSecretEveryTime(t *testing.T) {
 
 func TestSessionStartLoadsHandoff(t *testing.T) {
 	env := setup(t, handoff("Write the notes.", "- A fact.", "- A trap."))
-	out, err := SessionStart(env)
+	out, err := SessionStart(env, Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestSessionStartLoadsHandoff(t *testing.T) {
 
 func TestSessionStartWithholdsSecret(t *testing.T) {
 	env := setup(t, handoff("Write the notes.", "- A fact.", "- Key "+fakeKey+" was in the log."))
-	out, err := SessionStart(env)
+	out, err := SessionStart(env, Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestSessionStartWithholdsSecret(t *testing.T) {
 
 func TestSessionStartSilentWithoutHandoff(t *testing.T) {
 	env := setup(t, "")
-	out, err := SessionStart(env)
+	out, err := SessionStart(env, Input{})
 	if err != nil || out != nil {
 		t.Fatalf("want no output, got %s, %v", out, err)
 	}

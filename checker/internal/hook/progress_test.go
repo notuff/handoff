@@ -129,6 +129,7 @@ type session struct {
 	*testing.T
 	*repo
 	env Env
+	in  Input
 }
 
 func newSession(t *testing.T, handoffText string) *session {
@@ -146,7 +147,14 @@ func (s *session) wait(minutes int) { s.env.Now = s.env.Now.Add(time.Duration(mi
 
 func (s *session) handoff(text string) { write(s.T, s.env.Root, "HANDOFF.md", text) }
 
-func (s *session) stop() map[string]any { return stop(s.T, s.env, false) }
+func (s *session) stop() map[string]any {
+	s.Helper()
+	out, err := Stop(s.env, s.in)
+	if err != nil {
+		s.Fatal(err)
+	}
+	return decode(s.T, out)
+}
 
 // want runs a normal Stop and checks which requests it makes.
 func (s *session) want(when string, update, done bool) {
@@ -165,7 +173,7 @@ func (s *session) want(when string, update, done bool) {
 
 func (s *session) sessionStart() string {
 	s.Helper()
-	out, err := SessionStart(s.env)
+	out, err := SessionStart(s.env, s.in)
 	if err != nil {
 		s.Fatal(err)
 	}

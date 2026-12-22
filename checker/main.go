@@ -26,6 +26,7 @@ Usage:
   handoff-check rules                   list the rules
   handoff-check hook session-start      run as a SessionStart hook (JSON on stdin)
   handoff-check hook stop [--mode M]    run as a Stop hook (JSON on stdin)
+  handoff-check hook pre-compact        run as a PreCompact hook (JSON on stdin)
   handoff-check version
 
 Flags:
@@ -200,7 +201,9 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 	var out []byte
 	switch event {
 	case "session-start":
-		out, err = hook.SessionStart(env)
+		out, err = hook.SessionStart(env, in)
+	case "pre-compact":
+		out, err = hook.PreCompact(env)
 	case "stop":
 		out, err = hook.Stop(env, in)
 	default:
