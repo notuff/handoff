@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - The hooks ask Claude to use the plugin by itself (`auto = true`, the default). The Stop hook asks to update `HANDOFF.md` when it does not cover the work yet: once per new commit, and in a coding project at most every 20 minutes for uncommitted files. Switching branches, pulling, and commits of only the handoff files do not count. When every item under "Open" is ticked, it asks Claude to run `/handoff:done`, which still waits for your yes. In a git project with a `CLAUDE.md` but no `HANDOFF.md`, SessionStart asks Claude to create `HANDOFF.md` before it changes files.
@@ -48,5 +50,6 @@ First release. The format in `SPEC.md` may still change.
 - Templates for six profiles (coding, docs, research, data, ops, general); `/handoff:init` uses `coding` or `general`.
 - Prebuilt checker binaries for Windows, macOS and Linux (amd64 and arm64), so no runtime is needed.
 
-[Unreleased]: https://github.com/notuff/handoff/compare/v0.0.1...HEAD
+[Unreleased]: https://github.com/notuff/handoff/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/notuff/handoff/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/notuff/handoff/releases/tag/v0.0.1
