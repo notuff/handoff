@@ -13,7 +13,7 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `handoff-che
 
 - **Never overwrite a file.** If `HANDOFF.md` exists, leave it as it is. `CLAUDE.md` may only be appended to, and only after the user says yes.
 - **Never touch `.gitignore`.** Private files go in `.git/info/exclude`, which is local and never committed, so the public repo does not reveal them.
-- **Ask before you write.** Show the user what you will create or change, then wait for a yes.
+- **Ask before you write.** Show the user what you will create or change, then wait for a yes. The one exception is `HANDOFF.md` when a hook asked you to run this skill: see "When you run it on your own".
 - **No secrets.** Never copy a token, key or password into either file.
 
 ## Steps
@@ -49,7 +49,7 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `handoff-che
 
 7. **Keep private files out of git** (only when the user said the project is private and the folder is a git repo):
    - Run `git ls-files CLAUDE.md HANDOFF.md`. A file listed there is already committed: tell the user, and say that it stays in git until they run `git rm --cached <file>` themselves. Do not run it for them.
-   - Append the lines below to `.git/info/exclude`, skipping any line that is already there. Create the file if it is missing.
+   - Append the lines below to `.git/info/exclude` (in a linked work tree, the file that `git rev-parse --git-path info/exclude` names), skipping any line that is already there. Create the file if it is missing.
      ```
      # handoff: local agent context, never committed
      /CLAUDE.md
@@ -76,9 +76,9 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `handoff-che
 
 ## When you run it on your own
 
-The SessionStart hook asks you to run this skill when a git project has `CLAUDE.md` but no `HANDOFF.md`. Do it only when you are about to change files in the project, not for a quick question. Follow the steps above, with these changes, so the user is not interrupted:
+The SessionStart hook asks you to run this skill when a git project has `CLAUDE.md` but no `HANDOFF.md`. Do it only when you are about to change files in the project, not for a quick question. The user did not ask for it, so make one local file and leave everything else to them:
 
-- **Don't ask; decide and tell.** Skip step 4 and the "Ask before you write" rule. Use the detected profile, leave the `by:` name and the `<person>` in "Waiting on" as placeholders, and put the task you are starting under "Working on".
-- **CLAUDE.md:** append the session section without asking. Appending is the only change; never edit what is there.
-- **Keep `HANDOFF.md` out of git:** append `/HANDOFF.md` (with the comment line) to `.git/info/exclude`. Do not create `.handoff.toml` and leave `CLAUDE.md` as git has it. If `.handoff.toml` already exists, follow its `private` setting as in step 7 instead.
-- **Report in two lines**, then go on with the user's request: what you created, and that `/handoff:init` asks the questions if they want other choices, and `auto = false` in `.handoff.toml` (or in `~/.config/handoff/config.toml` for every project) turns this off.
+- **Create only `HANDOFF.md`**, without asking first (steps 1, 2, 3, 5 and 8). Use the detected profile, leave the `by:` name and the `<person>` in "Waiting on" as placeholders, and put the task you are starting under "Working on".
+- **Keep it out of git:** append `/HANDOFF.md` (with the comment line) to `.git/info/exclude`, as in step 7.
+- **Do not touch `CLAUDE.md`, and do not create `.handoff.toml`.** The checker will warn that `CLAUDE.md` has no "Working across" section (C001); that is expected.
+- **Tell the user in two or three lines, then go on with their request:** that you created `HANDOFF.md` and what it is for; that `/handoff:init` sets up the rest, such as the section in `CLAUDE.md`; and that `auto = false` in `.handoff.toml` (or in `~/.config/handoff/config.toml` for every project) turns this off.

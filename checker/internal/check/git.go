@@ -1,7 +1,9 @@
 package check
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -122,7 +124,7 @@ func (g *RealGit) Status() []string {
 // State returns HEAD, the branch and the working tree in one git call, for
 // the Stop hook's cache. It is "" outside a repository.
 func (g *RealGit) State() string {
-	out, _ := g.run("status", "--porcelain=v2", "--branch")
+	out, _ := g.run("-c", "core.quotepath=false", "status", "--porcelain=v2", "--branch")
 	return out
 }
 
@@ -136,18 +138,54 @@ func (g *RealGit) Ignored(p string) bool {
 	return err == nil
 }
 
-// TopLevel returns the root of the git work tree that holds dir, or "".
-func TopLevel(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
 func splitLines(s string) []string {
 	if s == "" {
 		return nil
 	}
 	return strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+}
+
+// GitDir finds the git work tree that holds dir, without starting git. It
+// returns the top of the tree and its git folder, "" and "" outside a
+// repository. In a linked work tree or a submodule .git is a file that names
+// the git folder.
+func GitDir(dir string) (top, gitDir string) {
+	for {
+		dot := filepath.Join(dir, ".git")
+		if fi, err := os.Stat(dot); err == nil {
+			if fi.IsDir() {
+				return dir, dot
+			}
+			data, _ := os.ReadFile(dot)
+			if to, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
+				to = filepath.FromSlash(to)
+				if !filepath.IsAbs(to) {
+					to = filepath.Join(dir, to)
+				}
+				return dir, to
+			}
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return "", ""
+		}
+		dir = up
+	}
+}
+
+// CommitFiles returns the files under root that the commits change; merges
+// list none. A rev may be a range. ok is false when git cannot tell.
+func (g *RealGit) CommitFiles(revs ...string) (files []string, ok bool) {
+	if len(revs) > 50 {
+		revs = revs[len(revs)-50:]
+	}
+	args := []string{"-c", "core.quotepath=false", "log", "--no-walk", "--name-only", "--format=", "--relative"}
+	out, err := g.run(append(args, revs...)...)
+	return splitLines(out), err == nil
+}
+
+// OwnFile reports whether path, relative to the project root, is one of the
+// handoff's own files.
+func OwnFile(path string) bool {
+	return path == HandoffFile || path == ClaudeFile || path == ConfigFile || strings.HasPrefix(path, ".handoff/")
 }

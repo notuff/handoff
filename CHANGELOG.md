@@ -6,16 +6,25 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
-- The hooks ask Claude to use the plugin by itself (`auto = true`, the default). The Stop hook asks once per new commit, or after changed files in a coding project, to update `HANDOFF.md` when it does not cover the work yet. When every item under "Open" is ticked, it asks Claude to run `/handoff:done`, which still waits for your yes. In a git project with a `CLAUDE.md` but no `HANDOFF.md`, SessionStart asks Claude to run `/handoff:init` before it changes files.
+- The hooks ask Claude to use the plugin by itself (`auto = true`, the default). The Stop hook asks to update `HANDOFF.md` when it does not cover the work yet: once per new commit, and in a coding project at most every 20 minutes for uncommitted files. Switching branches, pulling, and commits of only the handoff files do not count. When every item under "Open" is ticked, it asks Claude to run `/handoff:done`, which still waits for your yes. In a git project with a `CLAUDE.md` but no `HANDOFF.md`, SessionStart asks Claude to create `HANDOFF.md` before it changes files.
+- SessionStart says when commits were made or files were changed since `HANDOFF.md` last changed, instead of "checks clean".
 - `auto = false` in `.handoff.toml` or `~/.config/handoff/config.toml` turns this off.
+- `stop_mode = "warn"` makes the Stop hook only show what it finds.
+- Rule C002 (error) reports a line in the settings files that cannot be read, and C003 (warning) a setting that does not exist.
+- The secret scan knows Stripe, GitLab, npm, PyPI, Hugging Face and SendGrid tokens.
 
 ### Changed
 
-- `/handoff:init` has a mode for when Claude runs it by itself: it uses the detected profile, appends the session section to `CLAUDE.md`, keeps only `HANDOFF.md` out of git, and reports what it did instead of asking first.
+- `/handoff:init` has a mode for when Claude runs it by itself: it creates only `HANDOFF.md`, with the detected profile, keeps it out of git, and tells you. It does not touch `CLAUDE.md`.
 - The "Working across sessions" section now asks for an update after a commit or other real progress.
 
 ### Fixed
 
+- One line that could not be read made the checker ignore the whole `.handoff.toml`, including `private = true`. Now it skips and reports only that line.
+- The secret scan showed the first four characters of a password. It now shows only the fixed prefix of a known token, such as `ghp_`.
+- The secret scan no longer reports a path or URL that says where a secret is kept, such as `Secret: docs/ACCESS.md`.
+- In a subfolder with its own `CLAUDE.md`, the checker and the hooks now find the project's `HANDOFF.md`.
+- The Stop hook no longer starts git in folders that do not use handoff, which saves about 0.3 seconds per answer on a slow PC.
 - The marketplace installs the plugin over https instead of SSH, so installing works on networks that block SSH to GitHub.
 
 ## [0.0.1] - 2026-12-22

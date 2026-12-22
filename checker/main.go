@@ -124,9 +124,6 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	p := check.Load(root, check.NewRealGit(root), today, global)
-	for _, prob := range p.ConfigProblems {
-		fmt.Fprintln(stderr, "handoff-check: config:", prob)
-	}
 	findings := check.Run(p)
 	switch *format {
 	case "json":
@@ -170,11 +167,11 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 	fs.SetOutput(stderr)
 	var c common
 	c.register(fs)
-	mode := fs.String("mode", string(hook.Block), "block or warn")
+	mode := fs.String("mode", "", "block or warn; the default is the stop_mode setting")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 0
 	}
-	if m := hook.Mode(*mode); m != hook.Block && m != hook.Warn {
+	if m := hook.Mode(*mode); m != "" && m != hook.Block && m != hook.Warn {
 		fmt.Fprintf(stderr, "handoff-check: --mode must be block or warn, not %q; using warn\n", *mode)
 		*mode = string(hook.Warn)
 	}
@@ -195,6 +192,7 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 		Root:         root,
 		Git:          check.NewRealGit(root),
 		Today:        today,
+		Now:          time.Now(),
 		GlobalConfig: global,
 		Version:      version,
 		Mode:         hook.Mode(*mode),

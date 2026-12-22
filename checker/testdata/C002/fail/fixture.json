@@ -1,0 +1,12 @@
+{
+  "today": "2026-12-22",
+  "git": {
+    "branches": ["main"],
+    "current": "main",
+    "status": [],
+    "tracked": [],
+    "ignored": ["HANDOFF.md"]
+  },
+  "description": "One setting cannot be read; private = true still counts, so P002 reports CLAUDE.md.",
+  "expect": ["C002", "P002"]
+}

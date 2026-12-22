@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook stop --mode block",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook stop",
             "timeout": 10
           }
         ]

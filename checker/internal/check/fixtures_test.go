@@ -67,9 +67,6 @@ func runFixture(t *testing.T, dir string, f fixture) []Finding {
 		global = filepath.Join(dir, f.GlobalConfig)
 	}
 	p := Load(dir, git, today, global)
-	if len(p.ConfigProblems) > 0 {
-		t.Fatalf("config problems: %v", p.ConfigProblems)
-	}
 	return Run(p)
 }
 

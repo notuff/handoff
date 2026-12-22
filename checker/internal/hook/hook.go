@@ -41,11 +41,14 @@ type Env struct {
 		// State is a summary of HEAD, branch and working tree that
 		// changes whenever any of them changes.
 		State() string
+		// CommitFiles returns the files the commits change.
+		CommitFiles(revs ...string) ([]string, bool)
 	}
 	Today        time.Time
+	Now          time.Time
 	GlobalConfig string
 	Version      string
-	Mode         Mode
+	Mode         Mode // "" for the stop_mode setting
 }
 
 const (
@@ -65,21 +68,14 @@ type Cache struct {
 	Progress *Progress         `json:"progress,omitempty"`
 }
 
-// Progress is what the hooks remember to tell whether work happened since
-// HANDOFF.md last changed, and what they already asked the agent to do.
-type Progress struct {
-	Handoff string `json:"handoff"`          // hash of HANDOFF.md as last seen
-	Head    string `json:"head"`             // HEAD when HANDOFF.md last changed
-	Dirty   bool   `json:"dirty"`            // uncommitted changes then
-	Asked   string `json:"asked,omitempty"`  // work mark of the last update request
-	Closed  string `json:"closed,omitempty"` // HANDOFF.md hash for which closing was asked
-}
-
 // gitSnap is the git state of one hook run, read once.
 type gitSnap struct {
-	hash  string // changes whenever anything the rules read changes
-	head  string // commit id of HEAD, "" when unknown
-	dirty bool   // uncommitted changes; only known for the coding profile
+	hash    string // changes whenever anything the rules read changes
+	head    string // commit id of HEAD, "" when unknown
+	branch  string // "" when HEAD is detached
+	work    string // mark of the uncommitted files, "" for none or unknown
+	logPath string // git's reflog of HEAD
+	log     int64  // its size, -1 when git keeps none
 }
 
 func hash(b []byte) string {
@@ -116,55 +112,67 @@ func inputs(env Env, g gitSnap) map[string]string {
 // a few files in .git instead of starting git, which is the slow part of a
 // Stop.
 func snapGit(env Env) gitSnap {
-	if profileOf(env.Root) != "coding" {
-		if s, ok := cheapGitState(env.Root); ok {
+	g, ok := gitSnap{}, false
+	coding := profileOf(env.Root) == "coding"
+	if !coding {
+		var s string
+		if s, ok = cheapGitState(env.Root); ok {
 			// The commit id is part of the hash: .git/HEAD names only the
 			// branch, and a commit need not change the index.
-			head := cheapHead(env.Root)
-			return gitSnap{hash: hash([]byte(s + ":" + head)), head: head}
+			g.branch, g.head = cheapHead(env.Root)
+			g.hash = hash([]byte(s + ":" + g.head))
 		}
 	}
-	state := env.Git.State()
-	g := gitSnap{hash: hash([]byte(state))}
-	for _, ln := range strings.Split(strings.ReplaceAll(state, "\r\n", "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(ln, "# branch.oid "):
-			if oid := strings.TrimPrefix(ln, "# branch.oid "); oid != "(initial)" {
-				g.head = oid
-			}
-		case ln != "" && !strings.HasPrefix(ln, "#"):
-			g.dirty = true
+	if !ok {
+		state := strings.ReplaceAll(env.Git.State(), "\r\n", "\n")
+		g.hash = hash([]byte(state))
+		if coding {
+			g.work = workMark(env.Root, state)
 		}
+		for _, ln := range strings.Split(state, "\n") {
+			if v, ok := strings.CutPrefix(ln, "# branch.oid "); ok && v != "(initial)" {
+				g.head = v
+			}
+			if v, ok := strings.CutPrefix(ln, "# branch.head "); ok && v != "(detached)" {
+				g.branch = v
+			}
+		}
+	}
+	if _, dot := check.GitDir(env.Root); dot != "" {
+		g.logPath = filepath.Join(dot, "logs", "HEAD")
+	}
+	if fi, err := os.Stat(g.logPath); err == nil {
+		g.log = fi.Size()
+	} else if g.head != "" {
+		g.log = -1 // there are commits, but no reflog
 	}
 	return g
 }
 
-// cheapHead resolves HEAD to a commit id from the files in .git, without
-// starting git. It returns "" when it cannot.
-func cheapHead(root string) string {
+// cheapHead reads the branch and the commit id of HEAD from the files in
+// .git, without starting git. What it cannot find is "".
+func cheapHead(root string) (branch, head string) {
 	dot := filepath.Join(root, ".git")
 	data, err := os.ReadFile(filepath.Join(dot, "HEAD"))
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	head := strings.TrimSpace(string(data))
+	head = strings.TrimSpace(string(data))
 	ref, ok := strings.CutPrefix(head, "ref: ")
 	if !ok {
-		return head
+		return "", head
 	}
+	branch = strings.TrimPrefix(ref, "refs/heads/")
 	if data, err := os.ReadFile(filepath.Join(dot, filepath.FromSlash(ref))); err == nil {
-		return strings.TrimSpace(string(data))
+		return branch, strings.TrimSpace(string(data))
 	}
-	packed, err := os.ReadFile(filepath.Join(dot, "packed-refs"))
-	if err != nil {
-		return ""
-	}
+	packed, _ := os.ReadFile(filepath.Join(dot, "packed-refs"))
 	for _, ln := range strings.Split(string(packed), "\n") {
 		if id, name, ok := strings.Cut(strings.TrimSpace(ln), " "); ok && name == ref {
-			return id
+			return branch, id
 		}
 	}
-	return ""
+	return branch, ""
 }
 
 func profileOf(root string) string {
@@ -175,10 +183,14 @@ func profileOf(root string) string {
 
 // cheapGitState covers what the core rules read from git: HEAD, the index
 // (which files are tracked) and the ignore files. It works only when root
-// holds a .git folder.
+// holds a .git folder that is not in git's reftable format, where HEAD is a
+// dummy.
 func cheapGitState(root string) (string, bool) {
 	dot := filepath.Join(root, ".git")
 	if fi, err := os.Stat(dot); err != nil || !fi.IsDir() {
+		return "", false
+	}
+	if branch, _ := cheapHead(root); branch == ".invalid" {
 		return "", false
 	}
 	var b strings.Builder
@@ -261,17 +273,17 @@ func newCache(in map[string]string, fs []check.Finding, prog *Progress) Cache {
 // Stop runs on every Stop event. It returns the JSON to print, or nil to
 // print nothing.
 //
-//   - Nothing changed since the last run (same hashes) and no secret was
-//     found then: return at once.
-//   - Otherwise run the checker and report only findings not reported
-//     before. S001 is reported on every Stop until it is gone.
+//   - The rules run only when their input changed since the last run (other
+//     hashes) or a secret was found then, and only findings not reported
+//     before are reported. S001 is reported on every Stop until it is gone.
 //   - A new error blocks the stop once in Block mode; while the agent is
 //     already continuing because of a Stop hook it never blocks, so the hook
 //     cannot loop.
-//   - With auto on (the default) and in Block mode, it also asks the agent,
-//     once, to update HANDOFF.md after work it does not describe yet (see
-//     track), and to run /handoff:done when every item under "Open" is
-//     ticked.
+//   - With auto on (the default) and in Block mode, it also asks the agent
+//     to update HANDOFF.md after work it does not cover yet (see due), and to
+//     run /handoff:done once when every item under "Open" is ticked. A
+//     request that is due while the agent is already continuing comes at the
+//     next Stop.
 func Stop(env Env, in Input) ([]byte, error) {
 	if !exists(env.Root, check.HandoffFile) && !exists(env.Root, check.ConfigFile) {
 		return nil, nil
@@ -279,52 +291,72 @@ func Stop(env Env, in Input) ([]byte, error) {
 	g := snapGit(env)
 	ins := inputs(env, g)
 	old := loadCache(env.Root)
-	if sameInputs(old.Inputs, ins) && !old.Secret {
-		return nil, nil
-	}
-
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
-	findings := check.Run(p)
-	reported := map[string]bool{}
-	for _, k := range old.Reported {
-		reported[k] = true
+	mode := env.Mode
+	if mode == "" {
+		mode = Mode(p.Config.StopMode)
 	}
+	mayBlock := mode == Block && !in.StopHookActive
+
+	next, changed := old, false
 	var fresh []check.Finding
-	for _, f := range findings {
-		if f.Rule == "S001" || !reported[f.Key] {
-			fresh = append(fresh, f)
+	if !sameInputs(old.Inputs, ins) || old.Secret {
+		reported := map[string]bool{}
+		for _, k := range old.Reported {
+			reported[k] = true
+		}
+		findings := check.Run(p)
+		for _, f := range findings {
+			if f.Rule == "S001" || !reported[f.Key] {
+				fresh = append(fresh, f)
+			}
+		}
+		next, changed = newCache(ins, findings, old.Progress), true
+	}
+	var asks []string
+	if p.Handoff.Exists {
+		pr := follow(old.Progress, ins["handoff"], g, env.Now)
+		canAsk := p.Config.Auto && mayBlock
+		if what := due(env, p, &pr, g, canAsk); what != "" {
+			asks = append(asks, fmt.Sprintf(askUpdate, what))
+		}
+		if canAsk && p.AllTicked() && pr.Closed != taskKey(p) {
+			asks = append(asks, askClose)
+			pr.Closed = taskKey(p)
+		}
+		if old.Progress == nil || pr != *old.Progress {
+			next.Progress, changed = &pr, true
 		}
 	}
-	canAsk := p.Config.Auto && env.Mode == Block && !in.StopHookActive
-	prog, asks := track(p, ins["handoff"], g, old.Progress, canAsk)
-	saveErr := saveCache(env.Root, newCache(ins, findings, prog))
+	var saveErr error
+	if changed {
+		saveErr = saveCache(env.Root, next)
+	}
 	if len(fresh) == 0 && len(asks) == 0 {
 		return nil, saveErr
 	}
 
 	errs, _ := check.Counts(fresh)
-	body := check.Text(fresh)
-	advice := adviceFor(fresh)
+	body := check.Text(fresh) + adviceFor(fresh)
 	var out any
 	switch {
-	case errs > 0 && env.Mode == Block && !in.StopHookActive:
+	case errs > 0 && mayBlock:
 		out = map[string]any{
 			"decision": "block",
-			"reason": "handoff: HANDOFF.md or CLAUDE.md needs a fix before you stop (" + check.Summary(fresh) + "):\n" +
-				body + advice + strings.Join(asks, "") + "Fix the errors, then finish. This check asks only once.",
+			"reason": "handoff: HANDOFF.md, CLAUDE.md or the settings need a fix before you stop (" + check.Summary(fresh) + "):\n" +
+				body + strings.Join(asks, "") + "Fix the errors, then finish. This check asks only once.",
 		}
 	case len(asks) > 0:
-		notes := ""
 		if len(fresh) > 0 {
-			notes = "The check also found " + check.Summary(fresh) + ":\n" + body + advice
+			body = "The check also found " + check.Summary(fresh) + ":\n" + body
 		}
 		out = map[string]any{
 			"decision": "block",
-			"reason":   strings.Join(asks, "") + notes + "Then finish as you meant to. This asks only once.",
+			"reason":   strings.Join(asks, "") + body + "Then finish as you meant to.",
 		}
 	default:
 		out = map[string]any{
-			"systemMessage": "handoff: " + check.Summary(fresh) + " in HANDOFF.md or CLAUDE.md\n" + strings.TrimRight(body+advice, "\n"),
+			"systemMessage": "handoff: " + check.Summary(fresh) + "\n" + strings.TrimRight(body, "\n"),
 		}
 	}
 	data, err := json.Marshal(out)
@@ -335,51 +367,12 @@ func Stop(env Env, in Input) ([]byte, error) {
 }
 
 const (
-	askUpdate = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Overwrite it; don't add a log. If it already covers this work, or the work is not worth keeping, leave it as it is. You need not mention this to the user.\n"
+	askUpdate = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Overwrite it; don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
 	askClose  = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Run /handoff:done now: it shows the user the change to CLAUDE.md and waits for their yes before it resets HANDOFF.md. If more work on this task is coming, add it under \"Open\" instead.\n"
 	askInit   = "handoff: this project has no HANDOFF.md yet. Before you start work that changes files here (not for a quick question), run /handoff:init yourself, as its section \"When you run it on your own\" says, and tell the user in a line what you created.\n"
-)
 
-// track keeps Progress up to date and returns what to ask the agent. canAsk
-// is false when the agent may not be asked now (auto off, Warn mode, or
-// already continuing because of a Stop hook); a request held back then is
-// made at a later Stop.
-//
-// An update is asked for at most once per new commit, and once for
-// uncommitted changes made since HANDOFF.md last changed (seen only in the
-// coding profile). A change to HANDOFF.md starts over. Closing is asked for
-// once per version of HANDOFF.md.
-func track(p *check.Project, handoff string, g gitSnap, prev *Progress, canAsk bool) (*Progress, []string) {
-	if !p.Handoff.Exists {
-		return prev, nil
-	}
-	var asks []string
-	var prog Progress
-	if prev == nil || prev.Handoff != handoff {
-		prog = Progress{Handoff: handoff, Head: g.head, Dirty: g.dirty}
-		if prev != nil {
-			prog.Closed = prev.Closed
-		}
-	} else {
-		prog = *prev
-		mark, what := "", ""
-		switch {
-		case g.head != prog.Head:
-			mark, what = g.head, "New commits were made"
-		case g.dirty && !prog.Dirty:
-			mark, what = g.head+":dirty", "Files were changed"
-		}
-		if canAsk && mark != "" && mark != prog.Asked {
-			asks = append(asks, fmt.Sprintf(askUpdate, what))
-			prog.Asked = mark
-		}
-	}
-	if canAsk && prog.Closed != handoff && p.AllTicked() {
-		asks = append(asks, askClose)
-		prog.Closed = handoff
-	}
-	return &prog, asks
-}
+	offerClose = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Offer the user to close it with /handoff:done before new work starts.\n"
+)
 
 func adviceFor(fs []check.Finding) string {
 	for _, f := range fs {
@@ -395,7 +388,9 @@ func adviceFor(fs []check.Finding) string {
 //
 // With auto on (the default), a git project that has CLAUDE.md but no
 // HANDOFF.md gets a request to run /handoff:init, and a handoff whose items
-// under "Open" are all ticked gets a request to run /handoff:done.
+// under "Open" are all ticked gets an offer to close it. It also says when
+// work happened that HANDOFF.md does not cover, for example because the last
+// session hit its usage limit before it could write it down.
 func SessionStart(env Env) ([]byte, error) {
 	if !exists(env.Root, check.HandoffFile) {
 		cfg, _ := check.LoadConfig(env.Root, env.GlobalConfig)
@@ -412,12 +407,13 @@ func SessionStart(env Env) ([]byte, error) {
 	findings := check.Run(p)
 	g := snapGit(env)
 	ins := inputs(env, g)
-	prog, _ := track(p, ins["handoff"], g, loadCache(env.Root).Progress, false)
-	closeAsk := p.Config.Auto && prog.Closed != ins["handoff"] && p.AllTicked()
-	if closeAsk {
-		prog.Closed = ins["handoff"]
+	pr := follow(loadCache(env.Root).Progress, ins["handoff"], g, env.Now)
+	behind := uncovered(env, pr, g)
+	offer := p.Config.Auto && p.AllTicked() && pr.Closed != taskKey(p)
+	if offer {
+		pr.Closed = taskKey(p)
 	}
-	saveErr := saveCache(env.Root, newCache(ins, findings, prog))
+	saveErr := saveCache(env.Root, newCache(ins, findings, &pr))
 
 	var b strings.Builder
 	secret := false
@@ -426,14 +422,20 @@ func SessionStart(env Env) ([]byte, error) {
 			secret = true
 		}
 	}
-	if len(findings) == 0 {
-		b.WriteString("handoff: HANDOFF.md checks clean. It holds the state of the work in progress; read it before you start.\n")
-	} else {
+	if len(findings) > 0 {
 		fmt.Fprintf(&b, "handoff: HANDOFF.md check found %s:\n%s", check.Summary(findings), check.Text(findings))
 		b.WriteString(adviceFor(findings))
 	}
-	if closeAsk {
-		b.WriteString(askClose)
+	switch {
+	case behind != "" && !p.WorkingFilled():
+		b.WriteString("handoff: HANDOFF.md names no open task, but " + behind + " since it last changed. To carry on with recent work, check git log and git status.\n")
+	case behind != "":
+		b.WriteString("handoff: HANDOFF.md may be behind: " + behind + " since it last changed. Check git log and git status before you rely on it.\n")
+	case len(findings) == 0:
+		b.WriteString("handoff: HANDOFF.md checks clean. It holds the state of the work in progress; read it before you start.\n")
+	}
+	if offer {
+		b.WriteString(offerClose)
 	}
 	if secret {
 		b.WriteString("\nHANDOFF.md was not loaded because it holds a secret (S001). Ask the user to remove it; do not open the file to read the value.\n")

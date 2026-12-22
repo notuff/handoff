@@ -28,11 +28,12 @@ handoff-check: 1 error, 1 warning
 
 You don't have to remember the commands. With `auto` on (the default), the hooks ask Claude to:
 
-- **keep `HANDOFF.md` current:** after a new commit, or after changed files in a coding project, that `HANDOFF.md` doesn't cover yet, the Stop hook asks Claude once to update it. That's at most once per commit, so it doesn't nag after every answer, and a session that hits its usage limit leaves a handoff the next one can use.
+- **keep `HANDOFF.md` current:** the Stop hook asks Claude to update it after a new commit that it doesn't cover yet, once per commit. In a coding project it also asks after changed files that aren't committed, at most every 20 minutes. Switching branches, pulling, and commits of only the handoff files don't count.
+- **say when it is behind:** if a session stopped before it could update `HANDOFF.md`, for example at its usage limit, the next session is told that work happened since and to check git first.
 - **close a finished task:** when every item under "Open" is ticked, Claude runs `/handoff:done`. It still shows you the change to `CLAUDE.md` and waits for your yes.
-- **set up new projects:** in a git project that has a `CLAUDE.md` but no `HANDOFF.md`, Claude runs `/handoff:init` before it starts changing files, keeps `HANDOFF.md` out of git, and tells you what it created. Run `/handoff:init` yourself to choose the settings.
+- **set up new projects:** in a git project that has a `CLAUDE.md` but no `HANDOFF.md`, Claude creates `HANDOFF.md` before it starts changing files, keeps it out of git, and tells you. It doesn't touch `CLAUDE.md` or anything else: run `/handoff:init` yourself for the full setup.
 
-Set `auto = false` in `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project, to turn this off. The Stop hook asks only in its default `block` mode.
+Set `auto = false` in `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project, to turn this off. To make the Stop hook only show you what it finds, and never hold Claude back, set `stop_mode = "warn"`; it then asks Claude for nothing either.
 
 ## Rules
 
@@ -50,6 +51,8 @@ Set `auto = false` in `.handoff.toml`, or in `~/.config/handoff/config.toml` for
 | H007 | "Still to move" is empty when "Working on" is empty | error |
 | H008 | Every item under "Open" is a checkbox | warn |
 | C001 | `CLAUDE.md` holds the "Working across sessions" section | warn |
+| C002 | Every line of the settings files can be read. A line that can't is skipped; the others still count | error |
+| C003 | Every setting in the settings files exists (a misspelled one has no effect) | warn |
 | P001 | No email addresses, phone numbers or denylisted names in a tracked `CLAUDE.md` or `HANDOFF.md` | error |
 | P002 | `CLAUDE.md` and `HANDOFF.md` are ignored by git when `private = true` | error |
 | K001–K005 | Coding profile: the branch exists and is checked out, "Uncommitted changes" agrees with `git status`, "Tests" names a command and a date, key files exist | warn |
@@ -61,6 +64,7 @@ None is needed. An optional `.handoff.toml` in the project changes the defaults:
 ```toml
 private = true      # CLAUDE.md and HANDOFF.md stay out of git (rule P002)
 auto = true         # the hooks ask Claude to set up, update and close the handoff
+stop_mode = "block" # "warn": the Stop hook only shows findings
 stale_days = 7
 max_lines = 120
 

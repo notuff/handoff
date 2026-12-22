@@ -34,6 +34,14 @@ func TestFindSecrets(t *testing.T) {
 		{"- **Password:** " + "Winter2027!x", "password or secret"},
 		{"api_key = " + "Zx81kLmQp0aa", "password or secret"},
 		{"the signing secret is " + fake("", 40), "random-looking string next to a secret word"},
+		{"pay " + fake("sk"+"_live_", 24), "Stripe key"},
+		{"pay " + fake("rk"+"_test_", 24), "Stripe key"},
+		{"ci " + fake("gl"+"pat-", 20), "GitLab token"},
+		{"publish " + fake("np"+"m_", 36), "npm token"},
+		{"model " + fake("h"+"f_", 34), "Hugging Face token"},
+		{"mail " + fake("S"+"G.", 22) + "." + fake("", 43), "SendGrid key"},
+		{"upload " + fake("py"+"pi-", 60), "PyPI token"},
+		{"password: " + "Tr0ub4dor/and/3", "password or secret"},
 		// Not secrets.
 		{"GitHub token, held by the repo owner", ""},
 		{"token: held by Sam", ""},
@@ -43,6 +51,14 @@ func TestFindSecrets(t *testing.T) {
 		{"postgres://app:<password>@db.local/app", ""},
 		{"commit key 2df040c1a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8", ""},
 		{"`go test ./...` passed, run 2026-12-22", ""},
+		{"Secret: docs/ACCESS.md", ""},
+		{"Secret: see the vault (token: docs/ACCESS.md).", ""},
+		{"token: see-the-vault/readme.md", ""},
+		{"password: https://vault.example.com/item/12", ""},
+		{"api_key: op://Team/service/key", ""},
+		{"secret: .env.local", ""},
+		{"private_key: ~/.ssh/id_ed25519", ""},
+		{"token: C:\\Users\\me\\token.txt", ""},
 	}
 	for _, c := range cases {
 		got := findSecrets(c.line)
@@ -53,11 +69,6 @@ func TestFindSecrets(t *testing.T) {
 			t.Errorf("%q: want %s, got none", c.line, c.kind)
 		case c.kind != "" && got[0].kind != c.kind:
 			t.Errorf("%q: want %s, got %s", c.line, c.kind, got[0].kind)
-		}
-		for _, m := range got {
-			if !strings.HasSuffix(m.mask, "****") || len(m.mask) > 8 {
-				t.Errorf("%q: bad mask %q", c.line, m.mask)
-			}
 		}
 	}
 }
@@ -93,62 +104,6 @@ func TestMeaningful(t *testing.T) {
 	}
 }
 
-func TestParseTOML(t *testing.T) {
-	src := `# settings
-private = true   # keep out of git
-stale_days = 14
-lasting_heading = "## Notes # kept"
-
-[rules]
-H006 = "off"
-p001 = 'warn'
-
-[secrets]
-allow = [
-  "abc",  # first
-  "def",
-]
-`
-	tables, err := parseTOML(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := Defaults()
-	if probs := c.apply("x", tables); len(probs) > 0 {
-		t.Fatal(probs)
-	}
-	if !c.Private || c.StaleDays != 14 || c.LastingHeading != "## Notes # kept" {
-		t.Fatalf("top level: %+v", c)
-	}
-	if c.Rules["H006"] != "off" || c.Rules["P001"] != "warn" {
-		t.Fatalf("rules: %v", c.Rules)
-	}
-	if !c.SecretAllow["abc"] || !c.SecretAllow["def"] {
-		t.Fatalf("allow: %v", c.SecretAllow)
-	}
-	if _, err := parseTOML("x = [1, 2]"); err == nil {
-		t.Fatal("want an error for a number array")
-	}
-}
-
-func TestAutoSetting(t *testing.T) {
-	if !Defaults().Auto {
-		t.Fatal("auto must be on by default")
-	}
-	tables, err := parseTOML("auto = false\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := Defaults()
-	if problems := c.apply("x.toml", tables); len(problems) > 0 || c.Auto {
-		t.Fatalf("auto = false not applied: %v, %v", c.Auto, problems)
-	}
-	tables, _ = parseTOML("auto = \"no\"\n")
-	if problems := c.apply("x.toml", tables); len(problems) != 1 {
-		t.Fatalf("want one problem for a string, got %v", problems)
-	}
-}
-
 func TestOpenItems(t *testing.T) {
 	doc := func(open string) *Project {
 		text := "# H\n\n## Working on\nA task.\n\n## Open\n" + open + "\n\n## Code state\n- none\n"
@@ -161,8 +116,12 @@ func TestOpenItems(t *testing.T) {
 	}{
 		{"- [ ] <next step, with the file it touches>", 0, 0, false},
 		{"- [ ] Draft.\n- [x] Outline.", 1, 1, false},
-		{"- [x] Draft.\n- [X] Outline.\n  - [ ] a sub-step does not count", 0, 2, true},
-		{"- Draft.", 0, 0, false},
+		{"- [x] Draft.\n- [X] Outline.", 0, 2, true},
+		{"- [x] Draft.\n  - [ ] a sub-step", 1, 1, false},
+		{"- [x] Draft.\n  - [x] a sub-step", 0, 2, true},
+		{"1. [x] Draft.\n2. [ ] Outline.", 1, 1, false},
+		{"- [ ] Fix the [x] parser.", 1, 0, false},
+		{"- Not a checkbox.\n- [x] Draft.", 1, 1, false},
 		{"```\n- [ ] in code\n```\n- [x] Draft.", 0, 1, true},
 	}
 	for _, c := range cases {
@@ -175,5 +134,24 @@ func TestOpenItems(t *testing.T) {
 	empty := &Project{Handoff: ParseDoc(HandoffFile, []byte("# H\n\n## Working on\n<the task>\n\n## Open\n- [x] Draft.\n"), true)}
 	if empty.AllTicked() {
 		t.Error(`all ticked but "Working on" empty: not a finished task`)
+	}
+}
+
+// A message may show the fixed prefix of a token, which says what it is, but
+// never a character of the secret itself.
+func TestMaskShowsNoPartOfTheSecret(t *testing.T) {
+	for line, want := range map[string]string{
+		"password: " + "Hond2027!x":                             "****",
+		"db: postgres://app:" + "s3cretPass9" + "@db.local/app": "****",
+		"the signing secret is " + fake("", 40):                 "****",
+		"key " + fake("sk-"+"ant-", 40):                         "sk-ant-****",
+		"token " + fake("ghp"+"_", 36):                          "ghp_****",
+		"pay " + fake("sk"+"_live_", 24):                        "sk_live_****",
+		"-----BEGIN " + "OPENSSH PRIVATE KEY-----":              "****",
+	} {
+		got := findSecrets(line)
+		if len(got) != 1 || got[0].mask != want {
+			t.Errorf("%q: got %+v, want one match with mask %q", line, got, want)
+		}
 	}
 }

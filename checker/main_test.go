@@ -149,3 +149,92 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// hookStop runs the Stop hook as Claude Code does and returns its output.
+func hookStop(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	t.Setenv("HANDOFF_CONFIG", "")
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(`{"cwd":` + jsonString(dir) + `}`)
+	if code := run(append([]string{"hook", "stop"}, args...), in, &out, &errOut); code != 0 || errOut.Len() > 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut.String())
+	}
+	return out.String()
+}
+
+func TestHookStopFollowsTheStopModeSetting(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "CLAUDE.md", claudeText)
+	writeFile(t, root, "HANDOFF.md", strings.Replace(codingHandoff, "Add retries.", "", 1)) // H007
+	writeFile(t, root, ".handoff.toml", "stop_mode = \"warn\"\n")
+	if out := hookStop(t, root); strings.Contains(out, `"block"`) || !strings.Contains(out, "systemMessage") {
+		t.Fatalf("stop_mode = warn: got %q", out)
+	}
+	writeFile(t, root, ".handoff.toml", "")
+	os.RemoveAll(filepath.Join(root, ".handoff"))
+	if out := hookStop(t, root); !strings.Contains(out, `"block"`) {
+		t.Fatalf("default: got %q", out)
+	}
+}
+
+// The hook tests use a made-up repository; this one checks what they assume
+// about git's own files and output.
+func TestHookStopSeesWorkInRealGit(t *testing.T) {
+	general := strings.Replace(codingHandoff, "**Profile:** coding", "**Profile:** general", 1)
+	for name, text := range map[string]string{"general": general, "coding": codingHandoff} {
+		t.Run(name, func(t *testing.T) {
+			top := t.TempDir()
+			root := filepath.Join(top, "sub dir") // the project is not the top of the repo
+			git(t, top, "init", "-q")
+			writeFile(t, root, "HANDOFF.md", text)
+			writeFile(t, root, "CLAUDE.md", claudeText)
+			writeFile(t, root, "src/client.go", "package src\n")
+			commit := func(dir, msg string) {
+				t.Helper()
+				git(t, dir, "add", "-A")
+				git(t, dir, "commit", "-q", "-m", msg)
+			}
+			writeFile(t, top, ".gitignore", ".handoff/\n")
+			commit(top, "start")
+			git(t, top, "branch", "-M", "feat/retries")
+			hookStop(t, root) // reports the findings of this handoff, if any
+			asks := func(dir, when string, want bool) {
+				t.Helper()
+				out := hookStop(t, dir)
+				if strings.Contains(out, "Update HANDOFF.md") != want {
+					t.Fatalf("%s: want a request: %v, got %q", when, want, out)
+				}
+			}
+			asks(root, "nothing new", false)
+
+			writeFile(t, root, "src/bé b.go", "package src\n")
+			commit(top, "work")
+			asks(root, "commit", true)
+			asks(root, "nothing new after the request", false)
+
+			writeFile(t, root, "HANDOFF.md", text+"\nMore.\n")
+			asks(root, "handoff updated", false)
+			commit(top, "handoff only")
+			asks(root, "commit of only HANDOFF.md", false)
+
+			git(t, top, "checkout", "-q", "-b", "other")
+			asks(root, "new branch", false)
+			writeFile(t, root, "src/other.go", "package src\n")
+			commit(top, "other")
+			asks(root, "commit on the other branch", true)
+			git(t, top, "checkout", "-q", "feat/retries")
+			asks(root, "back", false)
+			git(t, top, "merge", "-q", "--no-ff", "-m", "merge", "other")
+			asks(root, "merge", true)
+
+			tree := filepath.Join(t.TempDir(), "tree")
+			git(t, top, "worktree", "add", "-q", "-b", "wt", tree)
+			linked := filepath.Join(tree, "sub dir")
+			hookStop(t, linked)
+			writeFile(t, linked, "src/linked.go", "package src\n")
+			commit(tree, "linked")
+			asks(linked, "commit in a linked work tree", true)
+			asks(root, "that commit was not made here", false)
+		})
+	}
+}

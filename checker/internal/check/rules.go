@@ -71,6 +71,8 @@ var Rules = []*Rule{
 	{ID: "H007", Severity: Error, Summary: `"Still to move" is empty when "Working on" is empty`, fn: checkH007},
 	{ID: "H008", Severity: Warn, Summary: `Every item under "Open" is a checkbox`, fn: checkH008},
 	{ID: "C001", Severity: Warn, Summary: `CLAUDE.md holds the "Working across sessions" section`, fn: checkC001},
+	{ID: "C002", Severity: Error, Summary: "Every line of the settings files can be read", fn: checkC002},
+	{ID: "C003", Severity: Warn, Summary: "Every setting in the settings files exists", fn: checkC003},
 	{ID: "P001", Severity: Error, Summary: "No email addresses, phone numbers or denylisted names in tracked CLAUDE.md or HANDOFF.md", fn: checkP001},
 	{ID: "P002", Severity: Error, Summary: "CLAUDE.md and HANDOFF.md are ignored by git when private = true", fn: checkP002},
 	{ID: "K001", Severity: Warn, Profile: "coding", Summary: `The branch named in "Working on" exists in git`, fn: checkK001},
@@ -103,7 +105,7 @@ func Run(p *Project) []Finding {
 		rule.fn(p, r)
 		all = append(all, r.out...)
 	}
-	order := map[string]int{HandoffFile: 0, ClaudeFile: 1}
+	order := map[string]int{HandoffFile: 1, ClaudeFile: 2, ConfigFile: 3} // others, 0, first
 	sort.SliceStable(all, func(i, j int) bool {
 		a, b := all[i], all[j]
 		if a.File != b.File {
@@ -293,6 +295,20 @@ func checkC001(p *Project, r *reporter) {
 	}
 }
 
+// C002: settings that cannot be read.
+func checkC002(p *Project, r *reporter) { configProblems(p, r, false) }
+
+// C003: settings that do not exist.
+func checkC003(p *Project, r *reporter) { configProblems(p, r, true) }
+
+func configProblems(p *Project, r *reporter, unknown bool) {
+	for _, c := range p.ConfigProblems {
+		if c.Unknown == unknown {
+			r.add(c.File, c.Line, c.Msg, c.Msg)
+		}
+	}
+}
+
 var (
 	emailRe      = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	intlPhoneRe  = regexp.MustCompile(`\+\d{1,3}[ .\-]?\(?\d{1,4}\)?(?:[ .\-]?\d{2,4}){2,4}`)
@@ -425,7 +441,7 @@ func changedFiles(p *Project) []string {
 			path = path[i+4:]
 		}
 		path = strings.Trim(path, `"`)
-		if path == HandoffFile || path == ClaudeFile || path == ConfigFile || strings.HasPrefix(path, ".handoff/") {
+		if OwnFile(path) {
 			continue
 		}
 		out = append(out, path)
