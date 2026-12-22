@@ -22,4 +22,4 @@ Thanks for helping. This project is at an early stage, so the most useful contri
 2. Make the change. Keep templates and `SPEC.md` in step with each other.
 3. Open a pull request and fill in the template.
 
-By contributing, you agree that your contribution is licensed under the [MIT License](LICENSE).
+By contributing, you agree that your contribution is licensed under the [MIT License](../LICENSE).

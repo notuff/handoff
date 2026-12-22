@@ -25,7 +25,7 @@ Hooks load and check the files at the right moments. A skill closes a task by mo
 
 ## Contributing
 
-Ideas, rule proposals and bug reports are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+Ideas, rule proposals and bug reports are welcome: see [CONTRIBUTING.md](.github/CONTRIBUTING.md). Report security problems privately, as described in [SECURITY.md](.github/SECURITY.md).
 
 ## Licence
 
