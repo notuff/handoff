@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -51,13 +52,14 @@ type Env struct {
 		// changes whenever any of them changes.
 		State() string
 		// CommitFiles returns the files the commits change.
-		CommitFiles(revs ...string) ([]string, bool)
+		CommitFiles(revs ...string) ([]check.Commit, bool)
 	}
 	Today        time.Time
 	Now          time.Time
 	GlobalConfig string
 	Version      string
 	Mode         Mode // "" for the stop_mode setting
+	Linked       bool // SessionStart only: Root is the main work tree of the linked one the chat is in
 }
 
 const (
@@ -398,9 +400,9 @@ func Stop(env Env, in Input) ([]byte, error) {
 	}
 	var asks []string
 	if p.Handoff.Exists {
-		pr := follow(old.Progress, ins["handoff"], g, env.Now)
+		pr := follow(env, p, in, old.Progress, ins["handoff"], g)
 		canAsk := p.Config.Auto && mayBlock
-		what := due(env, p, &pr, g, canAsk)
+		what := due(env, p, in, &pr, g, canAsk)
 		big := false
 		if limit := p.Config.OffloadAt; canAsk && limit > 0 {
 			tokens := chatTokens(in.TranscriptPath)
@@ -419,7 +421,7 @@ func Stop(env Env, in Input) ([]byte, error) {
 			asks = append(asks, askClose)
 			pr.Closed = taskKey(p)
 		}
-		if old.Progress == nil || pr != *old.Progress {
+		if old.Progress == nil || !reflect.DeepEqual(pr, *old.Progress) {
 			next.Progress, changed = &pr, true
 		}
 	}
@@ -472,7 +474,7 @@ func Stop(env Env, in Input) ([]byte, error) {
 }
 
 const (
-	askUpdate  = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Read HANDOFF.md again first: another session may have changed it, and what it says about other work must stay. Don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
+	askUpdate  = "handoff: %s. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Read HANDOFF.md again first: another session may have changed it, and what it says about other work must stay. Don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
 	askOffload = "handoff: this chat holds %s. Move its state into HANDOFF.md now, so that a new session can carry on without this chat: the task and what the user asked for, what is done and the next step, decisions with their reasons, what was tried and failed, and under \"Key files\" the files to read (their paths, not their content). Read HANDOFF.md again first: another session may have changed it, and what it says about other work must stay. Keep it short and don't add a log. Then tell the user in a sentence or two that the state is in HANDOFF.md, and that /clear, now or before a longer break, carries on from it with a small chat. If you are in the middle of something that still needs this chat, tell them that instead.\n"
 	askClose   = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Run /handoff:done now: it shows the user the change to CLAUDE.md and waits for their yes before it resets HANDOFF.md. If more work on this task is coming, add it under \"Open\" instead.\n"
 	askInit    = "handoff: this project has no HANDOFF.md yet. Before you start work that changes files here (not for a quick question), run /handoff:init yourself, as its section \"When you run it on your own\" says, and tell the user in a line what you created.\n"
@@ -521,8 +523,11 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 	turn = turn && len(p.Unreadable) == 0
 	findings := check.Run(p)
 	old := loadCache(env.Root)
-	pr := follow(old.Progress, ins["handoff"], g, env.Now)
+	pr := follow(env, p, in, old.Progress, ins["handoff"], g)
 	behind := uncovered(env, pr, g)
+	if behind != "" {
+		pr.tell(in.SessionID, g.log)
+	}
 	offer := p.Config.Auto && p.AllTicked() && pr.Closed != taskKey(p)
 	if offer {
 		pr.Closed = taskKey(p)
@@ -534,6 +539,9 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 	}
 
 	var b strings.Builder
+	if env.Linked {
+		b.WriteString("handoff: this folder is a linked work tree, and git leaves HANDOFF.md out of it. This project's HANDOFF.md is " + filepath.Join(env.Root, check.HandoffFile) + ". Keep the state of your work there, next to what it says about other work, and don't make a second one here.\n")
+	}
 	secret := false
 	for _, f := range findings {
 		if f.Rule == "S001" && f.File == check.HandoffFile {
@@ -546,9 +554,9 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 	}
 	switch {
 	case behind != "" && !p.WorkingFilled():
-		b.WriteString("handoff: HANDOFF.md names no open task, but " + behind + " since it last changed. To carry on with recent work, check git log and git status.\n")
+		b.WriteString("handoff: HANDOFF.md names no open task, but " + behind + ". To carry on with recent work, check git log and git status.\n")
 	case behind != "":
-		b.WriteString("handoff: HANDOFF.md may be behind: " + behind + " since it last changed. Check git log and git status before you rely on it.\n")
+		b.WriteString("handoff: HANDOFF.md may be behind: " + behind + ". Check git log and git status before you rely on it.\n")
 	case len(findings) == 0:
 		b.WriteString("handoff: HANDOFF.md checks clean. It holds the state of the work in progress; read it before you start.\n")
 	}

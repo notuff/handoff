@@ -90,6 +90,7 @@ func (c *common) resolve(cwd string) (root string, today time.Time, global strin
 	if dir, err = filepath.Abs(dir); err != nil {
 		return
 	}
+	c.dir = dir
 	root = check.FindRoot(dir)
 	today = time.Now()
 	if c.today != "" {
@@ -189,6 +190,12 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 		fmt.Fprintln(stderr, "handoff-check:", err)
 		return 0
 	}
+	linked := false
+	if event == "session-start" {
+		if main := check.MainRoot(c.dir); main != "" {
+			root, linked = main, true
+		}
+	}
 	env := hook.Env{
 		Root:         root,
 		Git:          check.NewRealGit(root),
@@ -197,6 +204,7 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 		GlobalConfig: global,
 		Version:      version,
 		Mode:         hook.Mode(*mode),
+		Linked:       linked,
 	}
 	var out []byte
 	switch event {

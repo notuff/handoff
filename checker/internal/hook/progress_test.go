@@ -24,6 +24,8 @@ type repo struct {
 	heads    map[string]string   // branch -> commit
 	files    map[string][]string // commit -> files it changed
 	changed  map[string]bool     // uncommitted files
+	tracked  bool                // git tracks HANDOFF.md
+	clock    *time.Time          // for the reflog and for edited files
 	noLog    bool                // core.logAllRefUpdates is off
 	reftable bool                // the repository uses git's reftable format
 }
@@ -63,13 +65,20 @@ func (r *repo) log(from, to, action string) {
 		return
 	}
 	old, _ := os.ReadFile(filepath.Join(r.root, ".git", "logs", "HEAD"))
-	r.put(".git/logs/HEAD", string(old)+from+" "+to+" T <t@example.invalid> 1797930000 +0100\t"+action+"\n")
+	r.put(".git/logs/HEAD", string(old)+from+" "+to+fmt.Sprintf(" T de Vries <t@example.invalid> %d +0100\t%s\n", r.now().Unix(), action))
+}
+
+func (r *repo) now() time.Time {
+	if r.clock == nil {
+		return start
+	}
+	return *r.clock
 }
 
 // move adds a commit with the given reflog action.
 func (r *repo) move(action string, files ...string) {
 	from := r.heads[r.branch]
-	to := fmt.Sprintf("c%039d", len(r.files)+1)
+	to := fmt.Sprintf("%07x%033d", len(r.files)+1, 0)
 	r.heads[r.branch] = to
 	r.files[to] = files
 	r.changed = map[string]bool{}
@@ -91,8 +100,15 @@ func (r *repo) checkout(branch string) {
 func (r *repo) edit(name string) {
 	old, _ := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(name)))
 	r.put(name, string(old)+"more\n")
+	if err := os.Chtimes(filepath.Join(r.root, filepath.FromSlash(name)), r.now(), r.now()); err != nil {
+		r.t.Fatal(err)
+	}
 	r.changed[name] = true
 }
+
+func (r *repo) Tracked(name string) bool { return r.tracked && name == check.HandoffFile }
+
+func (r *repo) Changed() []string { return check.ChangedPaths(r.State()) }
 
 func (r *repo) IsRepo() bool { return true }
 
@@ -113,13 +129,13 @@ func (r *repo) State() string {
 	return s
 }
 
-func (r *repo) CommitFiles(revs ...string) ([]string, bool) {
-	var out []string
+func (r *repo) CommitFiles(revs ...string) ([]check.Commit, bool) {
+	var out []check.Commit
 	for _, rev := range revs {
 		if i := strings.Index(rev, ".."); i >= 0 {
 			rev = rev[i+2:]
 		}
-		out = append(out, r.files[rev]...)
+		out = append(out, check.Commit{ID: rev, Files: r.files[rev]})
 	}
 	return out, true
 }
@@ -136,7 +152,9 @@ func newSession(t *testing.T, handoffText string) *session {
 	env := setup(t, handoffText)
 	r := newRepo(t, env.Root)
 	env.Git = r
-	return &session{T: t, repo: r, env: env}
+	s := &session{T: t, repo: r, env: env}
+	r.clock = &s.env.Now
+	return s
 }
 
 func coding(text string) string {

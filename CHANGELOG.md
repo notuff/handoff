@@ -18,6 +18,12 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - A secret that was written to `HANDOFF.md` while SessionStart or PreCompact checked the file could still be loaded. They now load exactly what they checked.
 - When another program had `HANDOFF.md` open on Windows, the Stop hook said that the file was missing and to run `/handoff:init`. Now the hooks wait a moment, and then say that it cannot be read.
 - On Windows, the hooks sometimes could not save their cache while another program, such as a virus scanner, had it open. They now try again for half a second.
+- With several chats in one folder, work of one chat was forgotten when another one changed `HANDOFF.md`. The chat that made a commit is now asked about it, also when the other chat stops first, and SessionStart names the commit. To see which chat made a commit and which one changed the file, the hooks look up tool calls and their times in the transcripts that Claude Code keeps of this project. Nothing changes when those don't tell.
+- After a checkout or a pull that brought another `HANDOFF.md`, commits that this file knows nothing of were forgotten.
+- Work in the first 20 minutes after `/handoff:done` or `/handoff:init`, before a task was filled in, was never asked about, and the next session was told "checks clean". Now the Stop hook asks after those 20 minutes, and SessionStart says that work happened. The commit that closes the old task still doesn't count.
+- `/handoff:done` lost the context of a task when you carried its open items over. It now keeps what the next session needs to go on: the task, its branch, the state of the code, the key files, how to run it and the problems.
+- In a new folder that git does not track yet, a big subfolder such as `node_modules` hid changes in the files next to it, so the Stop hook did not ask about them.
+- In a linked work tree where git ignores `HANDOFF.md`, SessionStart asked for a second one. It now loads the one in the main work tree and says where it is.
 
 ## [0.1.0] - 2026-12-22
 
