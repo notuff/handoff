@@ -76,7 +76,7 @@ type Cache struct {
 	Reported []string          `json:"reported"`
 	Progress *Progress         `json:"progress,omitempty"`
 	Chats    []chatMark        `json:"chats,omitempty"`
-	Blocked  string            `json:"blocked,omitempty"` // chat whose last Stop this hook blocked
+	Held     []string          `json:"held,omitempty"` // chats whose last Stop this hook held back
 }
 
 // gitSnap is the git state of one hook run, read once.
@@ -258,13 +258,26 @@ func saveCache(root string, c Cache) error {
 	return nil
 }
 
+// hold returns the chats that are held back, with or without the given one.
+// Two chats can work in one folder, so one must not wipe out the other.
+func hold(held []string, id string, on bool) []string {
+	if id == "" || on == slices.Contains(held, id) {
+		return held
+	}
+	if !on {
+		return slices.DeleteFunc(slices.Clone(held), func(h string) bool { return h == id })
+	}
+	held = append(slices.Clone(held), id)
+	return held[max(len(held)-maxChats, 0):]
+}
+
 func exists(root, name string) bool {
 	_, err := os.Stat(filepath.Join(root, name))
 	return err == nil
 }
 
 func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
-	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats, Blocked: old.Blocked}
+	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats, Held: old.Held}
 	for _, f := range fs {
 		c.Reported = append(c.Reported, f.Key)
 		if f.Rule == "S001" {
@@ -302,7 +315,7 @@ func Stop(env Env, in Input) ([]byte, error) {
 	}
 	// The agent may be continuing because of another hook, such as a /goal
 	// that keeps it going for hours. Only our own block holds us back.
-	ours := in.StopHookActive && (in.SessionID == "" || in.SessionID == old.Blocked)
+	ours := in.StopHookActive && (in.SessionID == "" || slices.Contains(old.Held, in.SessionID))
 	mayBlock := mode == Block && !ours
 
 	next, changed := old, false
@@ -349,11 +362,8 @@ func Stop(env Env, in Input) ([]byte, error) {
 	}
 	errs, _ := check.Counts(fresh)
 	blocks := mayBlock && errs > 0 || len(asks) > 0
-	if blocks && next.Blocked != in.SessionID {
-		next.Blocked, changed = in.SessionID, true
-	}
-	if !blocks && in.SessionID != "" && next.Blocked == in.SessionID {
-		next.Blocked, changed = "", true
+	if held := hold(old.Held, in.SessionID, blocks); !slices.Equal(held, old.Held) {
+		next.Held, changed = held, true
 	}
 	var saveErr error
 	if changed {
@@ -396,8 +406,8 @@ func Stop(env Env, in Input) ([]byte, error) {
 }
 
 const (
-	askUpdate  = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Overwrite it; don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
-	askOffload = "handoff: this chat holds %s. Move its state into HANDOFF.md now, so that a new session can carry on without this chat: the task and what the user asked for, what is done and the next step, decisions with their reasons, what was tried and failed, and under \"Key files\" the files to read (their paths, not their content). Overwrite it and keep it short. Then tell the user in a sentence or two that the state is in HANDOFF.md, and that /clear, now or before a longer break, carries on from it with a small chat. If you are in the middle of something that still needs this chat, tell them that instead.\n"
+	askUpdate  = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Read HANDOFF.md again first: another session may have changed it, and what it says about other work must stay. Don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
+	askOffload = "handoff: this chat holds %s. Move its state into HANDOFF.md now, so that a new session can carry on without this chat: the task and what the user asked for, what is done and the next step, decisions with their reasons, what was tried and failed, and under \"Key files\" the files to read (their paths, not their content). Read HANDOFF.md again first: another session may have changed it, and what it says about other work must stay. Keep it short and don't add a log. Then tell the user in a sentence or two that the state is in HANDOFF.md, and that /clear, now or before a longer break, carries on from it with a small chat. If you are in the middle of something that still needs this chat, tell them that instead.\n"
 	askClose   = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Run /handoff:done now: it shows the user the change to CLAUDE.md and waits for their yes before it resets HANDOFF.md. If more work on this task is coming, add it under \"Open\" instead.\n"
 	askInit    = "handoff: this project has no HANDOFF.md yet. Before you start work that changes files here (not for a quick question), run /handoff:init yourself, as its section \"When you run it on your own\" says, and tell the user in a line what you created.\n"
 

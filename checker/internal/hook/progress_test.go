@@ -565,3 +565,43 @@ func TestNewErrorBlocksWhileAnotherHookKeepsClaudeGoing(t *testing.T) {
 		t.Fatalf("reported once: got %v", m)
 	}
 }
+
+// Two sessions can work in one folder. Each must be held back at most once in
+// a row, also when the other one is held back in between.
+func TestTwoChatsAreNotHeldBackInTurns(t *testing.T) {
+	s := newSession(t, open+"- password: "+"Winter2027!x"+"\n")
+	for _, id := range []string{"a", "b"} {
+		s.in.SessionID = id
+		if m := s.stop(); m["decision"] != "block" {
+			t.Fatalf("chat %s: want a block for the secret, got %v", id, m)
+		}
+	}
+	s.in.StopHookActive = true
+	for _, id := range []string{"a", "b"} {
+		s.in.SessionID = id
+		if m := s.stop(); m["decision"] == "block" {
+			t.Fatalf("chat %s: blocked twice in a row", id)
+		}
+	}
+	s.in.StopHookActive = false
+	for _, id := range []string{"a", "b"} {
+		s.in.SessionID = id
+		if m := s.stop(); m["decision"] != "block" {
+			t.Fatalf("chat %s: want a block at a new stop, got %v", id, m)
+		}
+	}
+}
+
+// Another session may have updated HANDOFF.md since this chat last saw it.
+func TestRequestsSayToReadTheHandoffAgain(t *testing.T) {
+	s := newSession(t, open)
+	s.stop()
+	s.commit("notes.md")
+	update := request(s.stop())
+	s.chat("a", 160000)
+	for name, text := range map[string]string{"update": update, "offload": request(s.stop())} {
+		if !strings.Contains(text, "Read HANDOFF.md again first") {
+			t.Errorf("%s: does not say to read the file first: %q", name, text)
+		}
+	}
+}

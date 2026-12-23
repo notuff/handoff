@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- When the hooks ask Claude to update `HANDOFF.md`, they now say to read it again first and to keep what it says about other work, because another session may have changed it. The "Working across sessions" section says the same.
+
+### Fixed
+
+- With two sessions in one folder, the Stop hook could hold the same session back twice in a row, and with a secret in the file again and again. Now each session is held back at most once in a row.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added
