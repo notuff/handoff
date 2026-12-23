@@ -1,6 +1,7 @@
 package check
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ type Project struct {
 	Claude         *Doc
 	Config         Config
 	ConfigProblems []ConfigProblem
+	Unreadable     []string // files that exist but cannot be read now
 	Git            Git
 	Today          time.Time // a date at 00:00 UTC
 }
@@ -31,20 +33,40 @@ type Project struct {
 func Load(root string, git Git, today time.Time, globalConfig string) *Project {
 	cfg, problems := LoadConfig(root, globalConfig)
 	y, m, d := today.Date()
-	return &Project{
+	p := &Project{
 		Root:           root,
-		Handoff:        readDoc(root, HandoffFile),
-		Claude:         readDoc(root, ClaudeFile),
 		Config:         cfg,
 		ConfigProblems: problems,
 		Git:            git,
 		Today:          time.Date(y, m, d, 0, 0, 0, 0, time.UTC),
 	}
+	p.Handoff, p.Claude = p.readDoc(HandoffFile), p.readDoc(ClaudeFile)
+	for _, c := range problems {
+		if c.Unreadable {
+			p.Unreadable = append(p.Unreadable, c.File)
+		}
+	}
+	return p
 }
 
-func readDoc(root, name string) *Doc {
-	data, err := os.ReadFile(filepath.Join(root, name))
+func (p *Project) readDoc(name string) *Doc {
+	data, err := ReadFile(filepath.Join(p.Root, name))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		p.Unreadable = append(p.Unreadable, name)
+	}
 	return ParseDoc(name, data, err == nil)
+}
+
+// ReadFile reads a file. On Windows another program, such as an editor or a
+// virus scanner, can have it to itself, mostly only for a moment.
+func ReadFile(path string) ([]byte, error) {
+	for try := 0; ; try++ {
+		data, err := os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) || try == 20 {
+			return data, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // FindRoot picks the project root for dir: the nearest folder, from dir up

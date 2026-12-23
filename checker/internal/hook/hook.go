@@ -63,7 +63,7 @@ type Env struct {
 const (
 	cacheDir     = ".handoff"
 	cacheFile    = "cache.json"
-	cacheVersion = 1
+	cacheVersion = 2    // 1: 0.1.0, which remembers only one held back chat
 	contextLimit = 9500 // Claude Code caps hook context at 10,000 characters
 )
 
@@ -97,19 +97,28 @@ func hash(b []byte) string {
 }
 
 func fileHash(root, name string) string {
-	data, err := os.ReadFile(filepath.Join(root, name))
+	data, err := check.ReadFile(filepath.Join(root, name))
 	if err != nil {
 		return "missing"
 	}
 	return hash(data)
 }
 
-// inputs are the hashes that decide whether the Stop hook must run again.
-func inputs(env Env, g gitSnap) map[string]string {
+func docHash(d *check.Doc) string {
+	if !d.Exists {
+		return "missing"
+	}
+	return hash([]byte(d.Text))
+}
+
+// load reads the project, and the hashes that decide whether the Stop hook
+// must run the rules again. A file can change while a hook runs, so nothing
+// reads HANDOFF.md or CLAUDE.md a second time: the hash, and the text that
+// SessionStart prints, are those of what the rules saw. The settings are
+// hashed before they are read: a change in between makes the rules run again.
+func load(env Env, g gitSnap) (*check.Project, map[string]string) {
 	in := map[string]string{
 		"checker": env.Version,
-		"handoff": fileHash(env.Root, check.HandoffFile),
-		"claude":  fileHash(env.Root, check.ClaudeFile),
 		"config":  fileHash(env.Root, check.ConfigFile),
 		"global":  "none",
 		"git":     g.hash,
@@ -117,7 +126,9 @@ func inputs(env Env, g gitSnap) map[string]string {
 	if env.GlobalConfig != "" {
 		in["global"] = fileHash(filepath.Dir(env.GlobalConfig), filepath.Base(env.GlobalConfig))
 	}
-	return in
+	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
+	in["handoff"], in["claude"] = docHash(p.Handoff), docHash(p.Claude)
+	return p, in
 }
 
 // snapGit reads the git state the rules and the progress tracking depend on.
@@ -207,7 +218,7 @@ func cheapHead(root string) (branch, head string) {
 }
 
 func profileOf(root string) string {
-	data, err := os.ReadFile(filepath.Join(root, check.HandoffFile))
+	data, err := check.ReadFile(filepath.Join(root, check.HandoffFile))
 	p := &check.Project{Handoff: check.ParseDoc(check.HandoffFile, data, err == nil)}
 	return p.Profile()
 }
@@ -249,10 +260,13 @@ func sameInputs(a, b map[string]string) bool {
 func loadCache(root string) Cache {
 	var c Cache
 	data, err := os.ReadFile(filepath.Join(root, cacheDir, cacheFile))
-	if err != nil || json.Unmarshal(data, &c) != nil || c.Version != cacheVersion {
+	if err != nil || json.Unmarshal(data, &c) != nil || c.Version < 1 || c.Version > cacheVersion {
 		return Cache{Version: cacheVersion}
 	}
-	c.known = true
+	// Two versions can take turns in one folder, because a chat keeps the
+	// version it started with.
+	c.known = c.Version == cacheVersion
+	c.Version = cacheVersion
 	return c
 }
 
@@ -352,9 +366,11 @@ func Stop(env Env, in Input) ([]byte, error) {
 	}
 	g, unlock, turn := takeTurn(env)
 	defer unlock()
-	ins := inputs(env, g)
+	p, ins := load(env, g)
+	// With a file that cannot be read now, the hook does not know enough to
+	// hold Claude back or to record anything. The next Stop looks again.
+	turn = turn && len(p.Unreadable) == 0
 	old := loadCache(env.Root)
-	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
 	mode := env.Mode
 	if mode == "" {
 		mode = Mode(p.Config.StopMode)
@@ -498,9 +514,12 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 	}
 	g, unlock, turn := takeTurn(env) // first, so that the rules can use its git status
 	defer unlock()
-	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
+	p, ins := load(env, g)
+	if !p.Handoff.Exists {
+		return contextJSON("handoff: HANDOFF.md could not be read just now: another program may have it open. Read it before you start, and don't make a new one.", "")
+	}
+	turn = turn && len(p.Unreadable) == 0
 	findings := check.Run(p)
-	ins := inputs(env, g)
 	old := loadCache(env.Root)
 	pr := follow(old.Progress, ins["handoff"], g, env.Now)
 	behind := uncovered(env, pr, g)
@@ -539,11 +558,7 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 	if secret {
 		b.WriteString("\nHANDOFF.md was not loaded because it holds a secret (S001). Ask the user to remove it; do not open the file to read the value.\n")
 	} else {
-		data, err := os.ReadFile(filepath.Join(env.Root, check.HandoffFile))
-		if err != nil {
-			return nil, err
-		}
-		text := check.Decode(data)
+		text := p.Handoff.Text
 		room := contextLimit - b.Len() - 200
 		if room < 0 {
 			room = 0

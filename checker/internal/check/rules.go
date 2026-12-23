@@ -103,7 +103,12 @@ func Run(p *Project) []Finding {
 		}
 		r := &reporter{rule: rule, sev: sev}
 		rule.fn(p, r)
-		all = append(all, r.out...)
+		for _, f := range r.out {
+			if !rule.Locked {
+				f.Message = maskSecrets(f.Message, f.Message, p.line(f))
+			}
+			all = append(all, f)
+		}
 	}
 	order := map[string]int{HandoffFile: 1, ClaudeFile: 2, ConfigFile: 3} // others, 0, first
 	sort.SliceStable(all, func(i, j int) bool {
@@ -117,6 +122,16 @@ func Run(p *Project) []Finding {
 		return a.Rule < b.Rule
 	})
 	return all
+}
+
+// line returns the text of the line a finding is about, "" for none.
+func (p *Project) line(f Finding) string {
+	for _, d := range docs(p) {
+		if d.Name == f.File && f.Line > 0 {
+			return d.Lines[f.Line-1].Text
+		}
+	}
+	return ""
 }
 
 // Counts returns the number of errors and warnings.
@@ -149,10 +164,15 @@ func checkS001(p *Project, r *reporter) {
 
 // H001: HANDOFF.md exists.
 func checkH001(p *Project, r *reporter) {
-	if !p.Handoff.Exists {
+	switch {
+	case p.cannotRead(HandoffFile):
+		r.add(HandoffFile, 0, "unreadable", "HANDOFF.md cannot be read: another program may have it open")
+	case !p.Handoff.Exists:
 		r.add(HandoffFile, 0, "", "HANDOFF.md is missing: run /handoff:init")
 	}
 }
+
+func (p *Project) cannotRead(name string) bool { return contains(p.Unreadable, name) }
 
 var coreSections = []string{"Working on", "Done", "Open", "Waiting on", "Problems", "Still to move"}
 
@@ -288,6 +308,8 @@ func checkH008(p *Project, r *reporter) {
 // C001: the session section in CLAUDE.md.
 func checkC001(p *Project, r *reporter) {
 	switch {
+	case p.cannotRead(ClaudeFile):
+		r.add(ClaudeFile, 0, "unreadable", "CLAUDE.md cannot be read: another program may have it open")
 	case !p.Claude.Exists:
 		r.add(ClaudeFile, 0, "missing", "CLAUDE.md is missing: run /handoff:init")
 	case !p.Claude.HasHeading("Working across"):

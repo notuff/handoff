@@ -12,7 +12,11 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - With two sessions in one folder, the Stop hook could hold the same session back twice in a row, and with a secret in the file again and again. Now each session is held back at most once in a row, also when sessions stop at the same moment or the cache is lost. When the hook cannot record that it held a session back, it only shows what it found.
 - Sessions that stopped at the same moment were all asked about the same commit. Now one of them is.
-- The secret scan missed secrets in a file saved as UTF-16, which is what `>` writes in Windows PowerShell 5, and SessionStart then loaded the file. `HANDOFF.md`, `CLAUDE.md` and the settings files are now read as UTF-16 when they are.
+- The secret scan missed secrets in a file saved as UTF-16, which is what `>` writes in Windows PowerShell 5, and SessionStart then loaded the file. `HANDOFF.md`, `CLAUDE.md` and the settings files are now read as UTF-16 when they are. So is UTF-16 that `>>` adds to a file in UTF-8.
+- The secret scan missed common ways to write a password: in backticks, as `DB_PASSWORD=`, in a table, after `--password` or `curl -u`, as "the password is", and in an `Authorization` header. It no longer takes `process.env.API_TOKEN` and `your-api-token` for a secret.
+- Messages of the rules K001, K002, K005, C002 and C003 could show a secret that stood in a branch name, a file name or a settings file. They now show `****`.
+- A secret that was written to `HANDOFF.md` while SessionStart or PreCompact checked the file could still be loaded. They now load exactly what they checked.
+- When another program had `HANDOFF.md` open on Windows, the Stop hook said that the file was missing and to run `/handoff:init`. Now the hooks wait a moment, and then say that it cannot be read.
 - On Windows, the hooks sometimes could not save their cache while another program, such as a virus scanner, had it open. They now try again for half a second.
 
 ## [0.1.0] - 2026-12-22
