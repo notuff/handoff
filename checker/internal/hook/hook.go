@@ -77,6 +77,8 @@ type Cache struct {
 	Progress *Progress         `json:"progress,omitempty"`
 	Chats    []chatMark        `json:"chats,omitempty"`
 	Held     []string          `json:"held,omitempty"` // chats whose last Stop this hook held back
+
+	known bool // read from the file, so Held can be relied on
 }
 
 // gitSnap is the git state of one hook run, read once.
@@ -142,15 +144,40 @@ func snapGit(env Env) gitSnap {
 		}
 		g.head, g.branch = check.Head(state)
 	}
-	if _, dot := check.GitDir(env.Root); dot != "" {
-		g.logPath = filepath.Join(dot, "logs", "HEAD")
-	}
+	g.logPath = reflog(env.Root)
 	if fi, err := os.Stat(g.logPath); err == nil {
 		g.log = fi.Size()
 	} else if g.head != "" {
 		g.log = -1 // there are commits, but no reflog
 	}
 	return g
+}
+
+// reflog returns the path of git's reflog of HEAD, "" outside a repository.
+func reflog(root string) string {
+	if _, dot := check.GitDir(root); dot != "" {
+		return filepath.Join(dot, "logs", "HEAD")
+	}
+	return ""
+}
+
+// takeTurn reads the git state and gives this hook its turn with the cache
+// (see lock). Starting git is the slow part, so that comes before the turn.
+// Another chat may record newer commits in between; commits are counted in
+// the reflog, so reading its size again is enough. Without a reflog the git
+// state has to be read during the turn.
+func takeTurn(env Env) (g gitSnap, unlock func(), ok bool) {
+	log := reflog(env.Root)
+	if _, err := os.Stat(log); err != nil {
+		unlock, ok = lock(env.Root)
+		return snapGit(env), unlock, ok
+	}
+	g = snapGit(env)
+	unlock, ok = lock(env.Root)
+	if fi, err := os.Stat(log); err == nil {
+		g.log = fi.Size()
+	}
+	return g, unlock, ok
 }
 
 // cheapHead reads the branch and the commit id of HEAD from the files in
@@ -225,10 +252,12 @@ func loadCache(root string) Cache {
 	if err != nil || json.Unmarshal(data, &c) != nil || c.Version != cacheVersion {
 		return Cache{Version: cacheVersion}
 	}
+	c.known = true
 	return c
 }
 
-func saveCache(root string, c Cache) error {
+// makeCacheDir makes the folder for the cache and keeps it out of git.
+func makeCacheDir(root string) error {
 	dir := filepath.Join(root, cacheDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -237,6 +266,14 @@ func saveCache(root string, c Cache) error {
 	if _, err := os.Stat(ignore); errors.Is(err, os.ErrNotExist) {
 		_ = os.WriteFile(ignore, []byte("# Written by handoff: this folder is a local cache.\n*\n"), 0o644)
 	}
+	return nil
+}
+
+func saveCache(root string, c Cache) error {
+	if err := makeCacheDir(root); err != nil {
+		return err
+	}
+	dir := filepath.Join(root, cacheDir)
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -251,11 +288,18 @@ func saveCache(root string, c Cache) error {
 		return err
 	}
 	tmp.Close()
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, cacheFile)); err != nil {
-		os.Remove(tmp.Name())
-		return err
+	// On Windows this fails while another program, such as a virus scanner,
+	// has the file open.
+	for try := 0; ; try++ {
+		if err = os.Rename(tmp.Name(), filepath.Join(dir, cacheFile)); err == nil {
+			return nil
+		}
+		if try == 50 {
+			os.Remove(tmp.Name())
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	return nil
 }
 
 // hold returns the chats that are held back, with or without the given one.
@@ -294,7 +338,8 @@ func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
 //     hashes) or a secret was found then, and only findings not reported
 //     before are reported. S001 is reported on every Stop until it is gone.
 //   - A new error blocks the stop once in Block mode. The hook never blocks
-//     twice in a row, so it cannot loop.
+//     twice in a row, so it cannot loop. That rests on the cache: when this
+//     Stop cannot be recorded there, it only shows what it found.
 //   - With auto on (the default) and in Block mode, it also asks the agent
 //     to update HANDOFF.md after work it does not cover yet (see due), and to
 //     run /handoff:done once when every item under "Open" is ticked, and to
@@ -305,7 +350,8 @@ func Stop(env Env, in Input) ([]byte, error) {
 	if !exists(env.Root, check.HandoffFile) && !exists(env.Root, check.ConfigFile) {
 		return nil, nil
 	}
-	g := snapGit(env)
+	g, unlock, turn := takeTurn(env)
+	defer unlock()
 	ins := inputs(env, g)
 	old := loadCache(env.Root)
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
@@ -314,9 +360,10 @@ func Stop(env Env, in Input) ([]byte, error) {
 		mode = Mode(p.Config.StopMode)
 	}
 	// The agent may be continuing because of another hook, such as a /goal
-	// that keeps it going for hours. Only our own block holds us back.
-	ours := in.StopHookActive && (in.SessionID == "" || slices.Contains(old.Held, in.SessionID))
-	mayBlock := mode == Block && !ours
+	// that keeps it going for hours. Only our own block holds us back, or
+	// one we may have made when the cache is gone.
+	ours := in.StopHookActive && (in.SessionID == "" || !old.known || slices.Contains(old.Held, in.SessionID))
+	mayBlock := mode == Block && !ours && turn
 
 	next, changed := old, false
 	var fresh []check.Finding
@@ -366,8 +413,11 @@ func Stop(env Env, in Input) ([]byte, error) {
 		next.Held, changed = held, true
 	}
 	var saveErr error
-	if changed {
+	if changed && turn {
 		saveErr = saveCache(env.Root, next)
+	}
+	if saveErr != nil {
+		mayBlock, asks = false, nil
 	}
 	if len(fresh) == 0 && len(asks) == 0 {
 		return nil, saveErr
@@ -446,8 +496,9 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 		}
 		return nil, nil
 	}
+	g, unlock, turn := takeTurn(env) // first, so that the rules can use its git status
+	defer unlock()
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
-	g := snapGit(env) // first, so that the rules can use its git status
 	findings := check.Run(p)
 	ins := inputs(env, g)
 	old := loadCache(env.Root)
@@ -458,7 +509,10 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 		pr.Closed = taskKey(p)
 	}
 	old.Progress = &pr
-	saveErr := saveCache(env.Root, newCache(ins, findings, old))
+	var saveErr error
+	if turn {
+		saveErr = saveCache(env.Root, newCache(ins, findings, old))
+	}
 
 	var b strings.Builder
 	secret := false
@@ -489,7 +543,7 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		text := check.Decode(data)
 		room := contextLimit - b.Len() - 200
 		if room < 0 {
 			room = 0

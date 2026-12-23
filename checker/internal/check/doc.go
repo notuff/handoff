@@ -39,9 +39,7 @@ func ParseDoc(name string, data []byte, exists bool) *Doc {
 	if !exists {
 		return d
 	}
-	s := strings.TrimPrefix(string(data), "\ufeff")
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.TrimSuffix(s, "\n")
+	s := strings.TrimSuffix(Decode(data), "\n")
 	if s == "" {
 		return d
 	}

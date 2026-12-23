@@ -92,7 +92,7 @@ func LoadConfig(root, globalPath string) (Config, []ConfigProblem) {
 			problems = append(problems, ConfigProblem{File: file, Msg: "the file cannot be read"})
 			continue
 		}
-		settings, bad := parseTOML(string(data))
+		settings, bad := parseTOML(Decode(data))
 		for _, s := range settings {
 			if msg, known := c.set(s); msg != "" {
 				bad = append(bad, ConfigProblem{Line: s.line, Msg: msg, Unknown: !known})

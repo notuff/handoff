@@ -10,7 +10,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
-- With two sessions in one folder, the Stop hook could hold the same session back twice in a row, and with a secret in the file again and again. Now each session is held back at most once in a row.
+- With two sessions in one folder, the Stop hook could hold the same session back twice in a row, and with a secret in the file again and again. Now each session is held back at most once in a row, also when sessions stop at the same moment or the cache is lost. When the hook cannot record that it held a session back, it only shows what it found.
+- Sessions that stopped at the same moment were all asked about the same commit. Now one of them is.
+- The secret scan missed secrets in a file saved as UTF-16, which is what `>` writes in Windows PowerShell 5, and SessionStart then loaded the file. `HANDOFF.md`, `CLAUDE.md` and the settings files are now read as UTF-16 when they are.
+- On Windows, the hooks sometimes could not save their cache while another program, such as a virus scanner, had it open. They now try again for half a second.
 
 ## [0.1.0] - 2026-12-22
 

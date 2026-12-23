@@ -171,7 +171,7 @@ func PreCompact(env Env, in Input) ([]byte, error) {
 		return nil, nil
 	}
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text := check.Decode(data)
 	if !p.Config.Auto || p.Config.OffloadAt <= 0 || !p.WorkingFilled() || len(text) > maxOffloaded {
 		return nil, nil
 	}
@@ -180,7 +180,8 @@ func PreCompact(env Env, in Input) ([]byte, error) {
 			return nil, nil
 		}
 	}
-	g := snapGit(env)
+	g, unlock, _ := takeTurn(env)
+	defer unlock()
 	pr := follow(loadCache(env.Root).Progress, hash(data), g, env.Now)
 	var b strings.Builder
 	b.WriteString("HANDOFF.md, shown below, is loaded again right after this compaction, so don't repeat what it says; refer to it. Keep the summary short and spend it on what the file does not hold: the user's latest requests, corrections and limits, in the user's own words; what was being done at this moment and the next step; findings, exact names and values that are still needed; what was tried and failed; and anything promised to the user. When in doubt, keep it.\n")
