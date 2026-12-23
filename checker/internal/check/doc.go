@@ -26,6 +26,7 @@ type Section struct {
 type Doc struct {
 	Name     string // path relative to the project root, with forward slashes
 	Exists   bool
+	Text     string // what the lines are made of
 	Lines    []Line
 	Sections []*Section
 }
@@ -39,9 +40,8 @@ func ParseDoc(name string, data []byte, exists bool) *Doc {
 	if !exists {
 		return d
 	}
-	s := strings.TrimPrefix(string(data), "\ufeff")
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.TrimSuffix(s, "\n")
+	d.Text = Decode(data)
+	s := strings.TrimSuffix(d.Text, "\n")
 	if s == "" {
 		return d
 	}
