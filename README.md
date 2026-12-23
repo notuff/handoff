@@ -1,6 +1,6 @@
 # handoff
 
-> Early stage: version 0.1.0. The format (`SPEC.md`) may still change. Feedback is welcome.
+> Early stage: version 0.1.1. The format (`SPEC.md`) may still change. Feedback is welcome.
 
 A Claude Code plugin that keeps an agent's two memory files in good shape:
 

@@ -4,6 +4,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
 ### Changed
 
 - When the hooks ask Claude to update `HANDOFF.md`, they now say to read it again first and to keep what it says about other work, because another session may have changed it. The "Working across sessions" section says the same.
@@ -71,6 +73,7 @@ First release. The format in `SPEC.md` may still change.
 - Templates for six profiles (coding, docs, research, data, ops, general); `/handoff:init` uses `coding` or `general`.
 - Prebuilt checker binaries for Windows, macOS and Linux (amd64 and arm64), so no runtime is needed.
 
-[Unreleased]: https://github.com/notuff/handoff/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/notuff/handoff/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/notuff/handoff/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/notuff/handoff/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/notuff/handoff/releases/tag/v0.0.1
