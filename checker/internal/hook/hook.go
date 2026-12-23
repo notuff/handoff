@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,14 @@ type Input struct {
 	Cwd            string `json:"cwd"`
 	HookEventName  string `json:"hook_event_name"`
 	StopHookActive bool   `json:"stop_hook_active"`
+	SessionID      string `json:"session_id"`
+	AgentID        string `json:"agent_id"` // set when the hook runs for a subagent
+	TranscriptPath string `json:"transcript_path"`
+
+	// SessionStart only. The last two come when a chat is reopened.
+	Source        string `json:"source"`
+	ContextTokens int    `json:"context_tokens"`
+	CacheExpired  bool   `json:"prompt_cache_likely_expired"`
 }
 
 // Mode says what the Stop hook does with a new error.
@@ -27,7 +36,7 @@ type Mode string
 
 const (
 	// Block asks the agent to fix new errors before it stops, once: never
-	// while the agent is already continuing because of a Stop hook.
+	// twice in a row.
 	Block Mode = "block"
 	// Warn only shows new findings to the user.
 	Warn Mode = "warn"
@@ -41,11 +50,14 @@ type Env struct {
 		// State is a summary of HEAD, branch and working tree that
 		// changes whenever any of them changes.
 		State() string
+		// CommitFiles returns the files the commits change.
+		CommitFiles(revs ...string) ([]string, bool)
 	}
 	Today        time.Time
+	Now          time.Time
 	GlobalConfig string
 	Version      string
-	Mode         Mode
+	Mode         Mode // "" for the stop_mode setting
 }
 
 const (
@@ -55,13 +67,26 @@ const (
 	contextLimit = 9500 // Claude Code caps hook context at 10,000 characters
 )
 
-// Cache is .handoff/cache.json. It holds only hashes and finding keys, never
-// file content.
+// Cache is .handoff/cache.json. It holds only hashes, commit ids and finding
+// keys, never file content.
 type Cache struct {
 	Version  int               `json:"version"`
 	Inputs   map[string]string `json:"inputs"`
 	Secret   bool              `json:"secret"`
 	Reported []string          `json:"reported"`
+	Progress *Progress         `json:"progress,omitempty"`
+	Chats    []chatMark        `json:"chats,omitempty"`
+	Blocked  string            `json:"blocked,omitempty"` // chat whose last Stop this hook blocked
+}
+
+// gitSnap is the git state of one hook run, read once.
+type gitSnap struct {
+	hash    string // changes whenever anything the rules read changes
+	head    string // commit id of HEAD, "" when unknown
+	branch  string // "" when HEAD is detached
+	work    string // mark of the uncommitted files, "" for none or unknown
+	logPath string // git's reflog of HEAD
+	log     int64  // its size, -1 when git keeps none
 }
 
 func hash(b []byte) string {
@@ -78,14 +103,14 @@ func fileHash(root, name string) string {
 }
 
 // inputs are the hashes that decide whether the Stop hook must run again.
-func inputs(env Env) map[string]string {
+func inputs(env Env, g gitSnap) map[string]string {
 	in := map[string]string{
 		"checker": env.Version,
 		"handoff": fileHash(env.Root, check.HandoffFile),
 		"claude":  fileHash(env.Root, check.ClaudeFile),
 		"config":  fileHash(env.Root, check.ConfigFile),
 		"global":  "none",
-		"git":     gitState(env),
+		"git":     g.hash,
 	}
 	if env.GlobalConfig != "" {
 		in["global"] = fileHash(filepath.Dir(env.GlobalConfig), filepath.Base(env.GlobalConfig))
@@ -93,16 +118,65 @@ func inputs(env Env) map[string]string {
 	return in
 }
 
-// gitState summarises the git state the rules depend on. Only the coding
-// rules read the working tree, so for other profiles it reads a few files in
-// .git instead of starting git, which is the slow part of a Stop.
-func gitState(env Env) string {
-	if profileOf(env.Root) != "coding" {
-		if s, ok := cheapGitState(env.Root); ok {
-			return s
+// snapGit reads the git state the rules and the progress tracking depend on.
+// Only the coding rules read the working tree, so for other profiles it reads
+// a few files in .git instead of starting git, which is the slow part of a
+// Stop.
+func snapGit(env Env) gitSnap {
+	g, ok := gitSnap{}, false
+	coding := profileOf(env.Root) == "coding"
+	if !coding {
+		var s string
+		if s, ok = cheapGitState(env.Root); ok {
+			// The commit id is part of the hash: .git/HEAD names only the
+			// branch, and a commit need not change the index.
+			g.branch, g.head = cheapHead(env.Root)
+			g.hash = hash([]byte(s + ":" + g.head))
 		}
 	}
-	return hash([]byte(env.Git.State()))
+	if !ok {
+		state := env.Git.State()
+		g.hash = hash([]byte(state))
+		if coding {
+			g.work = workMark(env.Root, state)
+		}
+		g.head, g.branch = check.Head(state)
+	}
+	if _, dot := check.GitDir(env.Root); dot != "" {
+		g.logPath = filepath.Join(dot, "logs", "HEAD")
+	}
+	if fi, err := os.Stat(g.logPath); err == nil {
+		g.log = fi.Size()
+	} else if g.head != "" {
+		g.log = -1 // there are commits, but no reflog
+	}
+	return g
+}
+
+// cheapHead reads the branch and the commit id of HEAD from the files in
+// .git, without starting git. What it cannot find is "".
+func cheapHead(root string) (branch, head string) {
+	dot := filepath.Join(root, ".git")
+	data, err := os.ReadFile(filepath.Join(dot, "HEAD"))
+	if err != nil {
+		return "", ""
+	}
+	head = strings.TrimSpace(string(data))
+	ref, ok := strings.CutPrefix(head, "ref: ")
+	if !ok {
+		return "", head
+	}
+	branch = strings.TrimPrefix(ref, "refs/heads/")
+	if data, err := os.ReadFile(filepath.Join(dot, filepath.FromSlash(ref))); err == nil {
+		return branch, strings.TrimSpace(string(data))
+	}
+	packed, _ := os.ReadFile(filepath.Join(dot, "packed-refs"))
+	for _, ln := range strings.Split(string(packed), "\n") {
+		if id, name, ok := strings.Cut(strings.TrimSpace(ln), " "); ok && name == ref {
+			return branch, id
+		}
+	}
+	return branch, ""
 }
 
 func profileOf(root string) string {
@@ -113,10 +187,14 @@ func profileOf(root string) string {
 
 // cheapGitState covers what the core rules read from git: HEAD, the index
 // (which files are tracked) and the ignore files. It works only when root
-// holds a .git folder.
+// holds a .git folder that is not in git's reftable format, where HEAD is a
+// dummy.
 func cheapGitState(root string) (string, bool) {
 	dot := filepath.Join(root, ".git")
 	if fi, err := os.Stat(dot); err != nil || !fi.IsDir() {
+		return "", false
+	}
+	if branch, _ := cheapHead(root); branch == ".invalid" {
 		return "", false
 	}
 	var b strings.Builder
@@ -185,8 +263,8 @@ func exists(root, name string) bool {
 	return err == nil
 }
 
-func newCache(in map[string]string, fs []check.Finding) Cache {
-	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}}
+func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
+	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats, Blocked: old.Blocked}
 	for _, f := range fs {
 		c.Reported = append(c.Reported, f.Key)
 		if f.Rule == "S001" {
@@ -199,53 +277,115 @@ func newCache(in map[string]string, fs []check.Finding) Cache {
 // Stop runs on every Stop event. It returns the JSON to print, or nil to
 // print nothing.
 //
-//   - Nothing changed since the last run (same hashes) and no secret was
-//     found then: return at once.
-//   - Otherwise run the checker and report only findings not reported
-//     before. S001 is reported on every Stop until it is gone.
-//   - A new error blocks the stop once in Block mode; while the agent is
-//     already continuing because of a Stop hook it never blocks, so the hook
-//     cannot loop.
+//   - The rules run only when their input changed since the last run (other
+//     hashes) or a secret was found then, and only findings not reported
+//     before are reported. S001 is reported on every Stop until it is gone.
+//   - A new error blocks the stop once in Block mode. The hook never blocks
+//     twice in a row, so it cannot loop.
+//   - With auto on (the default) and in Block mode, it also asks the agent
+//     to update HANDOFF.md after work it does not cover yet (see due), and to
+//     run /handoff:done once when every item under "Open" is ticked, and to
+//     move the state of a big chat into HANDOFF.md (see offload). A
+//     request that is due while the agent continues because of this hook comes at the
+//     next Stop.
 func Stop(env Env, in Input) ([]byte, error) {
 	if !exists(env.Root, check.HandoffFile) && !exists(env.Root, check.ConfigFile) {
 		return nil, nil
 	}
-	ins := inputs(env)
+	g := snapGit(env)
+	ins := inputs(env, g)
 	old := loadCache(env.Root)
-	if sameInputs(old.Inputs, ins) && !old.Secret {
-		return nil, nil
-	}
-
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
-	findings := check.Run(p)
-	reported := map[string]bool{}
-	for _, k := range old.Reported {
-		reported[k] = true
+	mode := env.Mode
+	if mode == "" {
+		mode = Mode(p.Config.StopMode)
 	}
+	// The agent may be continuing because of another hook, such as a /goal
+	// that keeps it going for hours. Only our own block holds us back.
+	ours := in.StopHookActive && (in.SessionID == "" || in.SessionID == old.Blocked)
+	mayBlock := mode == Block && !ours
+
+	next, changed := old, false
 	var fresh []check.Finding
-	for _, f := range findings {
-		if f.Rule == "S001" || !reported[f.Key] {
-			fresh = append(fresh, f)
+	if !sameInputs(old.Inputs, ins) || old.Secret {
+		reported := map[string]bool{}
+		for _, k := range old.Reported {
+			reported[k] = true
+		}
+		findings := check.Run(p)
+		for _, f := range findings {
+			if f.Rule == "S001" || !reported[f.Key] {
+				fresh = append(fresh, f)
+			}
+		}
+		next, changed = newCache(ins, findings, old), true
+	}
+	var asks []string
+	if p.Handoff.Exists {
+		pr := follow(old.Progress, ins["handoff"], g, env.Now)
+		canAsk := p.Config.Auto && mayBlock
+		what := due(env, p, &pr, g, canAsk)
+		big := false
+		if limit := p.Config.OffloadAt; canAsk && limit > 0 {
+			tokens := chatTokens(in.TranscriptPath)
+			var marks []chatMark
+			if big, marks = offload(old.Chats, in.SessionID, tokens, limit); !slices.Equal(marks, old.Chats) {
+				next.Chats, changed = marks, true
+			}
+			if big {
+				asks = append(asks, fmt.Sprintf(askOffload, about(tokens)))
+			}
+		}
+		if what != "" && !big { // offloading updates HANDOFF.md too
+			asks = append(asks, fmt.Sprintf(askUpdate, what))
+		}
+		if canAsk && p.AllTicked() && pr.Closed != taskKey(p) {
+			asks = append(asks, askClose)
+			pr.Closed = taskKey(p)
+		}
+		if old.Progress == nil || pr != *old.Progress {
+			next.Progress, changed = &pr, true
 		}
 	}
-	saveErr := saveCache(env.Root, newCache(ins, findings))
-	if len(fresh) == 0 {
+	errs, _ := check.Counts(fresh)
+	blocks := mayBlock && errs > 0 || len(asks) > 0
+	if blocks && next.Blocked != in.SessionID {
+		next.Blocked, changed = in.SessionID, true
+	}
+	if !blocks && in.SessionID != "" && next.Blocked == in.SessionID {
+		next.Blocked, changed = "", true
+	}
+	var saveErr error
+	if changed {
+		saveErr = saveCache(env.Root, next)
+	}
+	if len(fresh) == 0 && len(asks) == 0 {
 		return nil, saveErr
 	}
 
-	errs, _ := check.Counts(fresh)
-	body := check.Text(fresh)
-	advice := adviceFor(fresh)
+	body := check.Text(fresh) + adviceFor(fresh)
 	var out any
-	if errs > 0 && env.Mode == Block && !in.StopHookActive {
+	switch {
+	case errs > 0 && mayBlock:
 		out = map[string]any{
 			"decision": "block",
-			"reason": "handoff: HANDOFF.md or CLAUDE.md needs a fix before you stop (" + check.Summary(fresh) + "):\n" +
-				body + advice + "Fix the errors, then finish. This check asks only once.",
+			"reason": "handoff: HANDOFF.md, CLAUDE.md or the settings need a fix before you stop (" + check.Summary(fresh) + "):\n" +
+				body + strings.Join(asks, "") + "Fix the errors, then finish. This check asks only once.",
 		}
-	} else {
+	case len(asks) > 0:
+		if len(fresh) > 0 {
+			body = "The check also found " + check.Summary(fresh) + ":\n" + body
+		}
+		// Keeps the agent going like a block, but is not shown as an error.
 		out = map[string]any{
-			"systemMessage": "handoff: " + check.Summary(fresh) + " in HANDOFF.md or CLAUDE.md\n" + strings.TrimRight(body+advice, "\n"),
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "Stop",
+				"additionalContext": strings.Join(asks, "") + body + "Then finish as you meant to.",
+			},
+		}
+	default:
+		out = map[string]any{
+			"systemMessage": "handoff: " + check.Summary(fresh) + "\n" + strings.TrimRight(body, "\n"),
 		}
 	}
 	data, err := json.Marshal(out)
@@ -254,6 +394,15 @@ func Stop(env Env, in Input) ([]byte, error) {
 	}
 	return data, saveErr
 }
+
+const (
+	askUpdate  = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Overwrite it; don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
+	askOffload = "handoff: this chat holds %s. Move its state into HANDOFF.md now, so that a new session can carry on without this chat: the task and what the user asked for, what is done and the next step, decisions with their reasons, what was tried and failed, and under \"Key files\" the files to read (their paths, not their content). Overwrite it and keep it short. Then tell the user in a sentence or two that the state is in HANDOFF.md, and that /clear, now or before a longer break, carries on from it with a small chat. If you are in the middle of something that still needs this chat, tell them that instead.\n"
+	askClose   = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Run /handoff:done now: it shows the user the change to CLAUDE.md and waits for their yes before it resets HANDOFF.md. If more work on this task is coming, add it under \"Open\" instead.\n"
+	askInit    = "handoff: this project has no HANDOFF.md yet. Before you start work that changes files here (not for a quick question), run /handoff:init yourself, as its section \"When you run it on your own\" says, and tell the user in a line what you created.\n"
+
+	offerClose = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Offer the user to close it with /handoff:done before new work starts.\n"
+)
 
 func adviceFor(fs []check.Finding) string {
 	for _, f := range fs {
@@ -266,16 +415,40 @@ func adviceFor(fs []check.Finding) string {
 
 // SessionStart puts HANDOFF.md into the new session's context, with the
 // check result on top. A file that holds a secret is not loaded.
-func SessionStart(env Env) ([]byte, error) {
+//
+// With auto on (the default), a git project that has CLAUDE.md but no
+// HANDOFF.md gets a request to run /handoff:init, and a handoff whose items
+// under "Open" are all ticked gets an offer to close it. It also says when
+// work happened that HANDOFF.md does not cover, for example because the last
+// session hit its usage limit before it could write it down.
+func SessionStart(env Env, in Input) ([]byte, error) {
+	if in.AgentID != "" {
+		return nil, nil // a subagent that was compacted; the handoff is not about its work
+	}
 	if !exists(env.Root, check.HandoffFile) {
-		if !exists(env.Root, check.ConfigFile) {
-			return nil, nil
+		cfg, _ := check.LoadConfig(env.Root, env.GlobalConfig)
+		uses := exists(env.Root, check.ConfigFile)
+		switch {
+		case cfg.Auto && (uses || exists(env.Root, check.ClaudeFile) && env.Git.IsRepo()):
+			return contextJSON(askInit, "")
+		case uses:
+			return contextJSON("handoff: this project uses handoff, but HANDOFF.md is missing. Suggest /handoff:init to the user.", "")
 		}
-		return contextJSON("handoff: this project uses handoff, but HANDOFF.md is missing. Suggest /handoff:init to the user.")
+		return nil, nil
 	}
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
+	g := snapGit(env) // first, so that the rules can use its git status
 	findings := check.Run(p)
-	saveErr := saveCache(env.Root, newCache(inputs(env), findings))
+	ins := inputs(env, g)
+	old := loadCache(env.Root)
+	pr := follow(old.Progress, ins["handoff"], g, env.Now)
+	behind := uncovered(env, pr, g)
+	offer := p.Config.Auto && p.AllTicked() && pr.Closed != taskKey(p)
+	if offer {
+		pr.Closed = taskKey(p)
+	}
+	old.Progress = &pr
+	saveErr := saveCache(env.Root, newCache(ins, findings, old))
 
 	var b strings.Builder
 	secret := false
@@ -284,11 +457,20 @@ func SessionStart(env Env) ([]byte, error) {
 			secret = true
 		}
 	}
-	if len(findings) == 0 {
-		b.WriteString("handoff: HANDOFF.md checks clean. It holds the state of the work in progress; read it before you start.\n")
-	} else {
+	if len(findings) > 0 {
 		fmt.Fprintf(&b, "handoff: HANDOFF.md check found %s:\n%s", check.Summary(findings), check.Text(findings))
 		b.WriteString(adviceFor(findings))
+	}
+	switch {
+	case behind != "" && !p.WorkingFilled():
+		b.WriteString("handoff: HANDOFF.md names no open task, but " + behind + " since it last changed. To carry on with recent work, check git log and git status.\n")
+	case behind != "":
+		b.WriteString("handoff: HANDOFF.md may be behind: " + behind + " since it last changed. Check git log and git status before you rely on it.\n")
+	case len(findings) == 0:
+		b.WriteString("handoff: HANDOFF.md checks clean. It holds the state of the work in progress; read it before you start.\n")
+	}
+	if offer {
+		b.WriteString(offerClose)
 	}
 	if secret {
 		b.WriteString("\nHANDOFF.md was not loaded because it holds a secret (S001). Ask the user to remove it; do not open the file to read the value.\n")
@@ -308,18 +490,28 @@ func SessionStart(env Env) ([]byte, error) {
 		b.WriteString("\n--- HANDOFF.md ---\n")
 		b.WriteString(text)
 	}
-	out, err := contextJSON(b.String())
+	msg := ""
+	if !secret {
+		msg = coldChat(p, in, behind)
+	}
+	out, err := contextJSON(b.String(), msg)
 	if err != nil {
 		return nil, err
 	}
 	return out, saveErr
 }
 
-func contextJSON(text string) ([]byte, error) {
-	return json.Marshal(map[string]any{
+// contextJSON is a SessionStart output: text for the agent, and a line for
+// the user unless it is "".
+func contextJSON(text, message string) ([]byte, error) {
+	out := map[string]any{
 		"hookSpecificOutput": map[string]any{
 			"hookEventName":     "SessionStart",
 			"additionalContext": text,
 		},
-	})
+	}
+	if message != "" {
+		out["systemMessage"] = message
+	}
+	return json.Marshal(out)
 }

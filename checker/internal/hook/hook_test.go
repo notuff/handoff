@@ -17,6 +17,8 @@ var fakeKey = "AKIA" + "IOSFODNN7EXAMPLE"
 
 type noRepo struct{ check.NoGit }
 
+func (noRepo) CommitFiles(...string) ([]string, bool) { return nil, false }
+
 func (noRepo) State() string { return "" }
 
 const claude = "# P\n\n## Working across sessions\n- Shared context lives in files.\n"
@@ -39,6 +41,7 @@ func setup(t *testing.T, handoffText string) Env {
 		Git:     noRepo{},
 		Today:   time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
 		Version: "test",
+		Now:     start,
 		Mode:    Block,
 	}
 }
@@ -178,7 +181,7 @@ func TestStopReportsSecretEveryTime(t *testing.T) {
 
 func TestSessionStartLoadsHandoff(t *testing.T) {
 	env := setup(t, handoff("Write the notes.", "- A fact.", "- A trap."))
-	out, err := SessionStart(env)
+	out, err := SessionStart(env, Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +198,7 @@ func TestSessionStartLoadsHandoff(t *testing.T) {
 
 func TestSessionStartWithholdsSecret(t *testing.T) {
 	env := setup(t, handoff("Write the notes.", "- A fact.", "- Key "+fakeKey+" was in the log."))
-	out, err := SessionStart(env)
+	out, err := SessionStart(env, Input{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +213,7 @@ func TestSessionStartWithholdsSecret(t *testing.T) {
 
 func TestSessionStartSilentWithoutHandoff(t *testing.T) {
 	env := setup(t, "")
-	out, err := SessionStart(env)
+	out, err := SessionStart(env, Input{})
 	if err != nil || out != nil {
 		t.Fatalf("want no output, got %s, %v", out, err)
 	}

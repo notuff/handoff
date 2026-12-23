@@ -10,22 +10,29 @@ import (
 )
 
 type secretPattern struct {
-	kind  string
-	re    *regexp.Regexp
-	group int // submatch that holds the value; 0 is the whole match
-	check func(value string) bool
+	kind   string
+	re     *regexp.Regexp
+	group  int // submatch that holds the value; 0 is the whole match
+	check  func(value string) bool
+	public int // how many characters at the start are the same for every token of this kind
 }
 
 var secretPatterns = []secretPattern{
-	{kind: "GitHub token", re: regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}`)},
-	{kind: "GitHub token", re: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}`)},
-	{kind: "Anthropic API key", re: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_\-]{20,}`)},
-	{kind: "API key", re: regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{20,}`)},
-	{kind: "AWS access key", re: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
-	{kind: "Slack token", re: regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9\-]{10,}`)},
-	{kind: "Google API key", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`)},
+	{kind: "GitHub token", re: regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}`), public: 4},
+	{kind: "GitHub token", re: regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{22,}`), public: 11},
+	{kind: "GitLab token", re: regexp.MustCompile(`\bglpat-[A-Za-z0-9_\-]{20,}`), public: 6},
+	{kind: "Anthropic API key", re: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_\-]{20,}`), public: 7},
+	{kind: "API key", re: regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{20,}`), public: 3},
+	{kind: "Stripe key", re: regexp.MustCompile(`\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}`), public: 8},
+	{kind: "AWS access key", re: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), public: 4},
+	{kind: "Slack token", re: regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9\-]{10,}`), public: 5},
+	{kind: "Google API key", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`), public: 4},
+	{kind: "npm token", re: regexp.MustCompile(`\bnpm_[A-Za-z0-9]{36}`), public: 4},
+	{kind: "PyPI token", re: regexp.MustCompile(`\bpypi-[A-Za-z0-9_\-]{50,}`), public: 5},
+	{kind: "Hugging Face token", re: regexp.MustCompile(`\bhf_[A-Za-z0-9]{30,}`), public: 3},
+	{kind: "SendGrid key", re: regexp.MustCompile(`\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{32,}`), public: 3},
 	{kind: "private key", re: regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`)},
-	{kind: "JWT", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`)},
+	{kind: "JWT", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`), public: 3},
 	{
 		kind:  "connection string with a password",
 		re:    regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@]+:([^\s@/]+)@`),
@@ -48,7 +55,7 @@ var (
 type secretMatch struct {
 	kind  string
 	hash  string // SHA-256 hex of the value
-	mask  string // first four characters, then ****
+	mask  string // the public prefix, if any, then ****
 	start int
 	end   int
 }
@@ -75,7 +82,7 @@ func findSecrets(line string) []secretMatch {
 			if p.check != nil && !p.check(v) {
 				continue
 			}
-			out = append(out, newMatch(p.kind, v, loc[0], loc[1]))
+			out = append(out, newMatch(p.kind, v, p.public, loc[0], loc[1]))
 		}
 	}
 	if secretWordRe.MatchString(line) {
@@ -84,20 +91,22 @@ func findSecrets(line string) []secretMatch {
 			if taken(loc[0], loc[1]) || !randomLooking(v) {
 				continue
 			}
-			out = append(out, newMatch("random-looking string next to a secret word", v, loc[0], loc[1]))
+			out = append(out, newMatch("random-looking string next to a secret word", v, 0, loc[0], loc[1]))
 		}
 	}
 	return out
 }
 
-func newMatch(kind, v string, s, e int) secretMatch {
+// newMatch shows only the first public characters of the value, which say
+// what kind of token it is, and nothing of the secret itself.
+func newMatch(kind, v string, public, s, e int) secretMatch {
 	h := sha256.Sum256([]byte(v))
-	r := []rune(v)
-	if len(r) > 4 {
-		r = r[:4]
-	}
-	return secretMatch{kind: kind, hash: hex.EncodeToString(h[:]), mask: string(r) + "****", start: s, end: e}
+	return secretMatch{kind: kind, hash: hex.EncodeToString(h[:]), mask: v[:public] + "****", start: s, end: e}
 }
+
+// pointerRe matches a value that says where a secret is kept: a URL without
+// a password or parameters, a path that starts at a known place, or a file.
+var pointerRe = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.\-]*://[^\s@?=]+|(?:~|\.{1,2}|[a-z]:)[/\\].*|\.env(?:\.[a-z]+)*|[\w./\\\-]+\.(?:cfg|conf|csv|docx|env|ini|json|kdbx|key|md|pdf|pem|toml|txt|xlsx|ya?ml))$`)
 
 // realValue rejects values that are clearly not a secret: placeholders,
 // variables and masks.
@@ -123,10 +132,11 @@ func realValue(v string) bool {
 
 // assignedValue is stricter than realValue: after a word like "password:" a
 // value must be at least eight characters and contain a digit or a symbol,
-// or mix upper and lower case, so that "token: held by the owner" passes.
+// or mix upper and lower case, so that "token: held by the owner" passes. A
+// path or URL that says where the secret is kept passes too.
 func assignedValue(v string) bool {
 	v = strings.Trim(v, `"'`+"`*")
-	if !realValue(v) || len(v) < 8 {
+	if !realValue(v) || len(v) < 8 || pointerRe.MatchString(strings.TrimRight(v, ".)")) {
 		return false
 	}
 	var digit, symbol, upper, lower bool

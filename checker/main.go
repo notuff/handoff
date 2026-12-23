@@ -17,7 +17,7 @@ import (
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.0.1"
+var version = "0.1.0"
 
 const usage = `handoff-check checks HANDOFF.md and CLAUDE.md in a project.
 
@@ -26,6 +26,7 @@ Usage:
   handoff-check rules                   list the rules
   handoff-check hook session-start      run as a SessionStart hook (JSON on stdin)
   handoff-check hook stop [--mode M]    run as a Stop hook (JSON on stdin)
+  handoff-check hook pre-compact        run as a PreCompact hook (JSON on stdin)
   handoff-check version
 
 Flags:
@@ -124,9 +125,6 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	p := check.Load(root, check.NewRealGit(root), today, global)
-	for _, prob := range p.ConfigProblems {
-		fmt.Fprintln(stderr, "handoff-check: config:", prob)
-	}
 	findings := check.Run(p)
 	switch *format {
 	case "json":
@@ -170,11 +168,11 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 	fs.SetOutput(stderr)
 	var c common
 	c.register(fs)
-	mode := fs.String("mode", string(hook.Block), "block or warn")
+	mode := fs.String("mode", "", "block or warn; the default is the stop_mode setting")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 0
 	}
-	if m := hook.Mode(*mode); m != hook.Block && m != hook.Warn {
+	if m := hook.Mode(*mode); m != "" && m != hook.Block && m != hook.Warn {
 		fmt.Fprintf(stderr, "handoff-check: --mode must be block or warn, not %q; using warn\n", *mode)
 		*mode = string(hook.Warn)
 	}
@@ -195,6 +193,7 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 		Root:         root,
 		Git:          check.NewRealGit(root),
 		Today:        today,
+		Now:          time.Now(),
 		GlobalConfig: global,
 		Version:      version,
 		Mode:         hook.Mode(*mode),
@@ -202,7 +201,9 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 	var out []byte
 	switch event {
 	case "session-start":
-		out, err = hook.SessionStart(env)
+		out, err = hook.SessionStart(env, in)
+	case "pre-compact":
+		out, err = hook.PreCompact(env, in)
 	case "stop":
 		out, err = hook.Stop(env, in)
 	default:

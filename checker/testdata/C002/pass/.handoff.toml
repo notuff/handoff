@@ -1,0 +1,17 @@
+# every setting
+private = true
+auto = false
+stop_mode = "warn"
+stale_days = 9
+offload_at = 200_000
+max_lines = 150
+lasting_heading = "## Notes"
+
+[rules]
+H006 = "warn"
+
+[secrets]
+allow = []
+
+[privacy]
+denylist = ["Sam Example"]

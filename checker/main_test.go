@@ -149,3 +149,239 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// hookStop runs the Stop hook as Claude Code does and returns its output.
+func hookStop(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	t.Setenv("HANDOFF_CONFIG", "")
+	var out, errOut bytes.Buffer
+	in := strings.NewReader(`{"cwd":` + jsonString(dir) + `}`)
+	if code := run(append([]string{"hook", "stop"}, args...), in, &out, &errOut); code != 0 || errOut.Len() > 0 {
+		t.Fatalf("exit %d, stderr %q", code, errOut.String())
+	}
+	return out.String()
+}
+
+func TestHookStopFollowsTheStopModeSetting(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "CLAUDE.md", claudeText)
+	writeFile(t, root, "HANDOFF.md", strings.Replace(codingHandoff, "Add retries.", "", 1)) // H007
+	writeFile(t, root, ".handoff.toml", "stop_mode = \"warn\"\n")
+	if out := hookStop(t, root); strings.Contains(out, `"block"`) || !strings.Contains(out, "systemMessage") {
+		t.Fatalf("stop_mode = warn: got %q", out)
+	}
+	writeFile(t, root, ".handoff.toml", "")
+	os.RemoveAll(filepath.Join(root, ".handoff"))
+	if out := hookStop(t, root); !strings.Contains(out, `"block"`) {
+		t.Fatalf("default: got %q", out)
+	}
+}
+
+// The hook tests use a made-up repository; this one checks what they assume
+// about git's own files and output.
+func TestHookStopSeesWorkInRealGit(t *testing.T) {
+	general := strings.Replace(codingHandoff, "**Profile:** coding", "**Profile:** general", 1)
+	for name, text := range map[string]string{"general": general, "coding": codingHandoff} {
+		t.Run(name, func(t *testing.T) {
+			top := t.TempDir()
+			root := filepath.Join(top, "sub dir") // the project is not the top of the repo
+			git(t, top, "init", "-q")
+			writeFile(t, root, "HANDOFF.md", text)
+			writeFile(t, root, "CLAUDE.md", claudeText)
+			writeFile(t, root, "src/client.go", "package src\n")
+			commit := func(dir, msg string) {
+				t.Helper()
+				git(t, dir, "add", "-A")
+				git(t, dir, "commit", "-q", "-m", msg)
+			}
+			writeFile(t, top, ".gitignore", ".handoff/\n")
+			commit(top, "start")
+			git(t, top, "branch", "-M", "feat/retries")
+			hookStop(t, root) // reports the findings of this handoff, if any
+			asks := func(dir, when string, want bool) {
+				t.Helper()
+				out := hookStop(t, dir)
+				if strings.Contains(out, "Update HANDOFF.md") != want {
+					t.Fatalf("%s: want a request: %v, got %q", when, want, out)
+				}
+			}
+			asks(root, "nothing new", false)
+
+			writeFile(t, root, "src/bé b.go", "package src\n")
+			commit(top, "work")
+			asks(root, "commit", true)
+			asks(root, "nothing new after the request", false)
+
+			writeFile(t, root, "HANDOFF.md", text+"\nMore.\n")
+			asks(root, "handoff updated", false)
+			commit(top, "handoff only")
+			asks(root, "commit of only HANDOFF.md", false)
+
+			git(t, top, "checkout", "-q", "-b", "other")
+			asks(root, "new branch", false)
+			writeFile(t, root, "src/other.go", "package src\n")
+			commit(top, "other")
+			asks(root, "commit on the other branch", true)
+			git(t, top, "checkout", "-q", "feat/retries")
+			asks(root, "back", false)
+			git(t, top, "merge", "-q", "--no-ff", "-m", "merge", "other")
+			asks(root, "merge", true)
+
+			tree := filepath.Join(t.TempDir(), "tree")
+			git(t, top, "worktree", "add", "-q", "-b", "wt", tree)
+			linked := filepath.Join(tree, "sub dir")
+			hookStop(t, linked)
+			writeFile(t, linked, "src/linked.go", "package src\n")
+			commit(tree, "linked")
+			asks(linked, "commit in a linked work tree", true)
+			asks(root, "that commit was not made here", false)
+		})
+	}
+}
+
+// In a project in a subfolder, the handoff's own files and files elsewhere in
+// the repository are not uncommitted changes of the project.
+func TestUncommittedChangesInASubfolderProject(t *testing.T) {
+	top := t.TempDir()
+	root := filepath.Join(top, "app")
+	git(t, top, "init", "-q")
+	writeFile(t, root, "HANDOFF.md", codingHandoff)
+	writeFile(t, root, "CLAUDE.md", claudeText)
+	writeFile(t, root, "src/client.go", "package src\n")
+	writeFile(t, top, "other/x.txt", "x\n")
+	git(t, top, "add", "-A")
+	git(t, top, "commit", "-q", "-m", "start")
+	git(t, top, "branch", "-M", "feat/retries")
+	git(t, top, "config", "status.relativePaths", "false")
+
+	writeFile(t, root, "HANDOFF.md", codingHandoff+"- More.\n")
+	writeFile(t, top, "other/x.txt", "y\n")
+	if r, _ := runJSON(t, root); rules(r) != "" {
+		t.Fatalf("only HANDOFF.md and a file outside the project changed: got %s", rules(r))
+	}
+	writeFile(t, root, "src/client.go", "package src // changed\n")
+	if r, _ := runJSON(t, root); rules(r) != "K003" {
+		t.Fatalf("a project file changed: got %q", rules(r))
+	}
+}
+
+// Starting git takes a third of a second on a slow PC, and the Stop hook runs
+// after every answer.
+func TestStopStartsGitOnlyForWhatItNeeds(t *testing.T) {
+	root := t.TempDir()
+	git(t, root, "init", "-q")
+	writeFile(t, root, "HANDOFF.md", codingHandoff)
+	writeFile(t, root, "CLAUDE.md", claudeText)
+	writeFile(t, root, "src/client.go", "package src\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "start")
+	git(t, root, "branch", "-M", "feat/retries")
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	starts := func() int {
+		data, _ := os.ReadFile(trace)
+		os.Remove(trace)
+		return strings.Count(string(data), `"event":"start"`)
+	}
+	hookStop(t, root)
+	if n := starts(); n != 1 { // git status
+		t.Errorf("first run: started git %d times, want 1", n)
+	}
+	hookStop(t, root)
+	if n := starts(); n != 1 {
+		t.Errorf("nothing changed: started git %d times, want 1", n)
+	}
+}
+
+// The inputs follow the examples in Claude Code's hook reference
+// (https://code.claude.com/docs/en/hooks), so that a renamed field shows up.
+func TestHooksReadClaudeCodesInput(t *testing.T) {
+	t.Setenv("HANDOFF_CONFIG", "")
+	root := t.TempDir()
+	general := strings.Replace(codingHandoff, "**Profile:** coding", "**Profile:** general", 1)
+	writeFile(t, root, "HANDOFF.md", general)
+	writeFile(t, root, "CLAUDE.md", claudeText)
+	writeFile(t, root, "chat.jsonl", `{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_read_input_tokens":180000,"output_tokens":40}}}`+"\n")
+	common := `"session_id": "abc123", "transcript_path": ` + jsonString(filepath.Join(root, "chat.jsonl")) + `, "cwd": ` + jsonString(root)
+	hook := func(name, in string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := run([]string{"hook", name}, strings.NewReader("{"+common+in+"}"), &out, &errOut); code != 0 || errOut.Len() > 0 {
+			t.Fatalf("%s: exit %d, stderr %q", name, code, errOut.String())
+		}
+		return out.String()
+	}
+
+	var start struct {
+		SystemMessage      string `json:"systemMessage"`
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	out := hook("session-start", `, "hook_event_name": "SessionStart", "source": "resume", "model": "claude-opus-5", "seconds_since_last_response": 5400, "context_tokens": 182340, "prompt_cache_likely_expired": true, "estimated_cache_write_usd": 1.1396`)
+	if err := json.Unmarshal([]byte(out), &start); err != nil {
+		t.Fatal(err)
+	}
+	if h := start.HookSpecificOutput; h.HookEventName != "SessionStart" || !strings.Contains(h.AdditionalContext, "Add retries.") {
+		t.Errorf("session-start: got %q", out)
+	}
+	if !strings.Contains(start.SystemMessage, "182,000") {
+		t.Errorf("session-start: no line about the cold chat: %q", out)
+	}
+
+	// Plain text, not JSON: Claude Code takes it as instructions.
+	if out := hook("pre-compact", `, "hook_event_name": "PreCompact", "trigger": "auto", "custom_instructions": null`); !strings.HasPrefix(out, "HANDOFF.md") || !strings.Contains(out, "Add retries.") {
+		t.Errorf("pre-compact: got %q", out)
+	}
+
+	var stop struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	out = hook("stop", `, "permission_mode": "default", "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Done.", "background_tasks": [], "session_crons": []`)
+	if err := json.Unmarshal([]byte(out), &stop); err != nil {
+		t.Fatal(err)
+	}
+	if h := stop.HookSpecificOutput; h.HookEventName != "Stop" || !strings.Contains(h.AdditionalContext, "180,000") {
+		t.Errorf("stop: got %q", out)
+	}
+}
+
+// Claude Code starts the hooks without a shell (exec form), so that they also
+// work on Windows without Git Bash. "command" must then be a file: the script
+// bin/handoff-check, and next to it handoff-check.exe on Windows.
+func TestPluginHooksRun(t *testing.T) {
+	t.Setenv("HANDOFF_CONFIG", "")
+	data, err := os.ReadFile(filepath.Join("..", "hooks", "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string
+				Args    []string
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"SessionStart", "PreCompact", "Stop"} {
+		if len(file.Hooks[event]) != 1 || len(file.Hooks[event][0].Hooks) != 1 {
+			t.Fatalf("%s: want one hook", event)
+		}
+		h := file.Hooks[event][0].Hooks[0]
+		if h.Command != "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check" || len(h.Args) == 0 {
+			t.Errorf("%s: not in exec form: %q %q", event, h.Command, h.Args)
+			continue
+		}
+		var out, errOut bytes.Buffer
+		if code := run(h.Args, strings.NewReader(`{"cwd":`+jsonString(t.TempDir())+`}`), &out, &errOut); code != 0 || errOut.Len() > 0 {
+			t.Errorf("%s: exit %d, stderr %q", event, code, errOut.String())
+		}
+	}
+}

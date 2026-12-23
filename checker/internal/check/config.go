@@ -13,6 +13,9 @@ import (
 type Config struct {
 	Lang           string
 	Private        bool
+	Auto           bool   // the hooks ask the agent to set up, update and close the handoff
+	StopMode       string // what the Stop hook does with an error: "block" or "warn"
+	OffloadAt      int    // tokens from which a chat is written down in HANDOFF.md; 0 for never
 	StaleDays      int
 	MaxLines       int
 	LastingHeading string
@@ -25,6 +28,9 @@ type Config struct {
 func Defaults() Config {
 	return Config{
 		Lang:           "en",
+		Auto:           true,
+		StopMode:       "block",
+		OffloadAt:      150000,
 		StaleDays:      7,
 		MaxLines:       120,
 		LastingHeading: "## Lasting notes",
@@ -58,139 +64,193 @@ func GlobalConfigPath() string {
 	return ""
 }
 
+// ConfigProblem is a line in a settings file that has no effect. Msg never
+// repeats a value: the personal file may hold names that must stay private.
+type ConfigProblem struct {
+	File    string
+	Line    int
+	Msg     string
+	Unknown bool // readable, but there is no such setting
+}
+
 // LoadConfig reads the global file (if any), then the project's
-// .handoff.toml. Problems are returned as messages; the defaults are kept for
-// whatever could not be read.
-func LoadConfig(root, globalPath string) (Config, []string) {
+// .handoff.toml. A line that cannot be read costs only that line: the other
+// settings, such as private = true, still count.
+func LoadConfig(root, globalPath string) (Config, []ConfigProblem) {
 	c := Defaults()
-	var problems []string
-	for _, p := range []string{globalPath, filepath.Join(root, ".handoff.toml")} {
+	var problems []ConfigProblem
+	for _, p := range []string{globalPath, filepath.Join(root, ConfigFile)} {
 		if p == "" {
 			continue
 		}
+		file := filepath.Base(p)
 		data, err := os.ReadFile(p)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			problems = append(problems, err.Error())
+			problems = append(problems, ConfigProblem{File: file, Msg: "the file cannot be read"})
 			continue
 		}
-		tables, err := parseTOML(string(data))
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", filepath.Base(p), err))
-			continue
+		settings, bad := parseTOML(string(data))
+		for _, s := range settings {
+			if msg, known := c.set(s); msg != "" {
+				bad = append(bad, ConfigProblem{Line: s.line, Msg: msg, Unknown: !known})
+			}
 		}
-		problems = append(problems, c.apply(filepath.Base(p), tables)...)
+		for _, b := range bad {
+			b.File = file
+			problems = append(problems, b)
+		}
 	}
 	return c, problems
 }
 
-func (c *Config) apply(file string, t map[string]map[string]any) []string {
-	var problems []string
-	bad := func(key string) { problems = append(problems, fmt.Sprintf("%s: %s has the wrong type", file, key)) }
-	for k, v := range t[""] {
-		switch k {
-		case "lang":
-			if s, ok := v.(string); ok {
-				c.Lang = s
-			} else {
-				bad(k)
-			}
-		case "private":
-			if b, ok := v.(bool); ok {
-				c.Private = b
-			} else {
-				bad(k)
-			}
-		case "stale_days":
-			if n, ok := v.(int); ok && n > 0 {
-				c.StaleDays = n
-			} else {
-				bad(k)
-			}
-		case "max_lines":
-			if n, ok := v.(int); ok && n > 0 {
-				c.MaxLines = n
-			} else {
-				bad(k)
-			}
-		case "lasting_heading":
-			if s, ok := v.(string); ok {
-				c.LastingHeading = s
-			} else {
-				bad(k)
-			}
+// set applies one setting. It returns "" when that worked, else what is
+// wrong with it and whether the setting exists at all.
+func (c *Config) set(s setting) (msg string, known bool) {
+	str, isStr := s.value.(string)
+	num, isNum := s.value.(int)
+	list, isList := s.value.([]string)
+	flag, isBool := s.value.(bool)
+	want := func(ok bool, what string) (string, bool) {
+		if ok {
+			return "", true
+		}
+		return s.name() + " must be " + what, true
+	}
+	switch s.name() {
+	case "lang":
+		if isStr {
+			c.Lang = str
+		}
+		return want(isStr, "a text in quotes")
+	case "private":
+		if isBool {
+			c.Private = flag
+		}
+		return want(isBool, "true or false")
+	case "auto":
+		if isBool {
+			c.Auto = flag
+		}
+		return want(isBool, "true or false")
+	case "stop_mode":
+		ok := str == "block" || str == "warn"
+		if ok {
+			c.StopMode = str
+		}
+		return want(ok, `"block" or "warn"`)
+	case "offload_at":
+		if isNum && num >= 0 {
+			c.OffloadAt = num
+		}
+		return want(isNum && num >= 0, "a whole number of tokens, 0 for never")
+	case "stale_days":
+		if isNum && num > 0 {
+			c.StaleDays = num
+		}
+		return want(isNum && num > 0, "a whole number above 0")
+	case "max_lines":
+		if isNum && num > 0 {
+			c.MaxLines = num
+		}
+		return want(isNum && num > 0, "a whole number above 0")
+	case "lasting_heading":
+		if isStr {
+			c.LastingHeading = str
+		}
+		return want(isStr, "a text in quotes")
+	case "secrets.allow":
+		for _, h := range list {
+			c.SecretAllow[strings.ToLower(h)] = true
+		}
+		return want(isList, "a list of texts in quotes")
+	case "privacy.denylist":
+		c.Denylist = append(c.Denylist, list...)
+		return want(isList, "a list of texts in quotes")
+	}
+	if id := strings.ToUpper(s.key); s.table == "rules" && isRule(id) {
+		ok := str == "off" || str == "warn" || str == "error"
+		if ok {
+			c.Rules[id] = str
+		}
+		return want(ok, `"off", "warn" or "error"`)
+	}
+	return "there is no setting " + s.name() + ": it has no effect", false
+}
+
+func isRule(id string) bool {
+	for _, r := range Rules {
+		if r.ID == id {
+			return true
 		}
 	}
-	for id, v := range t["rules"] {
-		s, ok := v.(string)
-		if !ok || (s != "off" && s != "warn" && s != "error") {
-			problems = append(problems, fmt.Sprintf("%s: rules.%s must be \"off\", \"warn\" or \"error\"", file, id))
-			continue
-		}
-		c.Rules[strings.ToUpper(id)] = s
+	return false
+}
+
+// setting is one "key = value" line of a settings file.
+type setting struct {
+	table, key string
+	value      any
+	line       int
+}
+
+func (s setting) name() string {
+	if s.table == "" {
+		return s.key
 	}
-	if v, ok := t["secrets"]["allow"]; ok {
-		if list, ok := v.([]string); ok {
-			for _, h := range list {
-				c.SecretAllow[strings.ToLower(h)] = true
-			}
-		} else {
-			bad("secrets.allow")
-		}
-	}
-	if v, ok := t["privacy"]["denylist"]; ok {
-		if list, ok := v.([]string); ok {
-			c.Denylist = append(c.Denylist, list...)
-		} else {
-			bad("privacy.denylist")
-		}
-	}
-	return problems
+	return s.table + "." + s.key
 }
 
 // parseTOML reads the small part of TOML that the config needs: tables,
-// strings, integers, booleans and arrays of strings.
-func parseTOML(src string) (map[string]map[string]any, error) {
-	out := map[string]map[string]any{"": {}}
-	table := ""
+// strings, integers, booleans and arrays of strings. It skips a line it
+// cannot read, and the settings under a table header it cannot read.
+func parseTOML(src string) (settings []setting, problems []ConfigProblem) {
+	table, skip := "", false
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		n := i + 1
+		bad := func(msg string) { problems = append(problems, ConfigProblem{Line: n, Msg: msg}) }
 		line := strings.TrimSpace(stripComment(lines[i]))
 		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
-			if !strings.HasSuffix(line, "]") || strings.HasPrefix(line, "[[") {
-				return nil, fmt.Errorf("line %d: unsupported table header", n)
+			skip = !strings.HasSuffix(line, "]") || strings.HasPrefix(line, "[[")
+			if skip {
+				bad("this table header cannot be read: the settings under it have no effect")
+				continue
 			}
 			table = strings.TrimSpace(line[1 : len(line)-1])
-			if out[table] == nil {
-				out[table] = map[string]any{}
-			}
+			continue
+		}
+		if skip {
 			continue
 		}
 		eq := strings.Index(line, "=")
 		if eq < 0 {
-			return nil, fmt.Errorf("line %d: expected key = value", n)
+			bad("this line is not a setting (key = value)")
+			continue
 		}
-		key := strings.Trim(strings.TrimSpace(line[:eq]), `"`)
-		val := strings.TrimSpace(line[eq+1:])
+		s := setting{table: table, key: strings.Trim(strings.TrimSpace(line[:eq]), `"`), line: n}
+		val, last := strings.TrimSpace(line[eq+1:]), i
 		if strings.HasPrefix(val, "[") {
-			for !arrayClosed(val) && i+1 < len(lines) {
-				i++
-				val += " " + strings.TrimSpace(stripComment(lines[i]))
+			for !arrayClosed(val) && last+1 < len(lines) {
+				last++
+				val += " " + strings.TrimSpace(stripComment(lines[last]))
 			}
 		}
 		v, err := parseValue(val)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %v", n, err)
+			bad(fmt.Sprintf("%s cannot be read: %v", s.name(), err))
+			continue // with the next line, also after an array that never closes
 		}
-		out[table][key] = v
+		s.value = v
+		settings = append(settings, s)
+		i = last
 	}
-	return out, nil
+	return settings, problems
 }
 
 // stripComment removes a # comment that is not inside a string.
@@ -260,7 +320,7 @@ func parseValue(v string) (any, error) {
 	}
 	n, err := strconv.Atoi(strings.ReplaceAll(v, "_", ""))
 	if err != nil {
-		return nil, fmt.Errorf("unsupported value %q", v)
+		return nil, fmt.Errorf("a text needs quotes, a number only digits")
 	}
 	return n, nil
 }
@@ -280,7 +340,7 @@ func parseString(s string) (string, string, error) {
 			}
 			u, err := strconv.Unquote(s[:i+1])
 			if err != nil {
-				return "", "", fmt.Errorf("bad string: %v", err)
+				return "", "", fmt.Errorf("a text holds a bad escape")
 			}
 			return u, s[i+1:], nil
 		}

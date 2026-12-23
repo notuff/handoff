@@ -8,8 +8,8 @@
     {
       "name": "handoff",
       "source": {
-        "source": "github",
-        "repo": "notuff/handoff",
+        "source": "url",
+        "url": "https://github.com/notuff/handoff.git",
         "ref": "release"
       },
       "description": "Keeps CLAUDE.md and HANDOFF.md in shape across sessions and accounts."

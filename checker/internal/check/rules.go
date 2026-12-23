@@ -71,6 +71,8 @@ var Rules = []*Rule{
 	{ID: "H007", Severity: Error, Summary: `"Still to move" is empty when "Working on" is empty`, fn: checkH007},
 	{ID: "H008", Severity: Warn, Summary: `Every item under "Open" is a checkbox`, fn: checkH008},
 	{ID: "C001", Severity: Warn, Summary: `CLAUDE.md holds the "Working across sessions" section`, fn: checkC001},
+	{ID: "C002", Severity: Error, Summary: "Every line of the settings files can be read", fn: checkC002},
+	{ID: "C003", Severity: Warn, Summary: "Every setting in the settings files exists", fn: checkC003},
 	{ID: "P001", Severity: Error, Summary: "No email addresses, phone numbers or denylisted names in tracked CLAUDE.md or HANDOFF.md", fn: checkP001},
 	{ID: "P002", Severity: Error, Summary: "CLAUDE.md and HANDOFF.md are ignored by git when private = true", fn: checkP002},
 	{ID: "K001", Severity: Warn, Profile: "coding", Summary: `The branch named in "Working on" exists in git`, fn: checkK001},
@@ -103,7 +105,7 @@ func Run(p *Project) []Finding {
 		rule.fn(p, r)
 		all = append(all, r.out...)
 	}
-	order := map[string]int{HandoffFile: 0, ClaudeFile: 1}
+	order := map[string]int{HandoffFile: 1, ClaudeFile: 2, ConfigFile: 3} // others, 0, first
 	sort.SliceStable(all, func(i, j int) bool {
 		a, b := all[i], all[j]
 		if a.File != b.File {
@@ -293,6 +295,20 @@ func checkC001(p *Project, r *reporter) {
 	}
 }
 
+// C002: settings that cannot be read.
+func checkC002(p *Project, r *reporter) { configProblems(p, r, false) }
+
+// C003: settings that do not exist.
+func checkC003(p *Project, r *reporter) { configProblems(p, r, true) }
+
+func configProblems(p *Project, r *reporter, unknown bool) {
+	for _, c := range p.ConfigProblems {
+		if c.Unknown == unknown {
+			r.add(c.File, c.Line, c.Msg, c.Msg)
+		}
+	}
+}
+
 var (
 	emailRe      = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 	intlPhoneRe  = regexp.MustCompile(`\+\d{1,3}[ .\-]?\(?\d{1,4}\)?(?:[ .\-]?\d{2,4}){2,4}`)
@@ -309,36 +325,35 @@ func digits(s string) int {
 	return n
 }
 
-// P001: personal data in files tracked by git.
+// P001: personal data in files tracked by git. It reads the text first: most
+// files hold none, and then git need not start.
 func checkP001(p *Project, r *reporter) {
-	if !p.Git.IsRepo() {
-		return
-	}
 	for _, d := range docs(p) {
-		if !d.Exists || !p.Git.Tracked(d.Name) {
-			continue
-		}
+		found := &reporter{rule: r.rule, sev: r.sev}
 		for _, ln := range d.Lines {
 			for _, e := range emailRe.FindAllString(ln.Text, -1) {
 				low := strings.ToLower(e)
 				if strings.Contains(low, "noreply") || strings.HasPrefix(low, "git@") {
 					continue
 				}
-				r.add(d.Name, ln.N, e, "email address in a file tracked by git: remove it or keep the file out of git")
+				found.add(d.Name, ln.N, e, "email address in a file tracked by git: remove it or keep the file out of git")
 			}
 			for _, re := range []*regexp.Regexp{intlPhoneRe, localPhoneRe} {
 				for _, ph := range re.FindAllString(ln.Text, -1) {
 					if n := digits(ph); n >= 9 && n <= 15 {
-						r.add(d.Name, ln.N, ph, "phone number in a file tracked by git: remove it or keep the file out of git")
+						found.add(d.Name, ln.N, ph, "phone number in a file tracked by git: remove it or keep the file out of git")
 					}
 				}
 			}
 			low := strings.ToLower(ln.Text)
 			for _, name := range p.Config.Denylist {
 				if name != "" && strings.Contains(low, strings.ToLower(name)) {
-					r.add(d.Name, ln.N, name, "name from the denylist in a file tracked by git: remove it or keep the file out of git")
+					found.add(d.Name, ln.N, name, "name from the denylist in a file tracked by git: remove it or keep the file out of git")
 				}
 			}
+		}
+		if len(found.out) > 0 && p.Git.Tracked(d.Name) {
+			r.out = append(r.out, found.out...)
 		}
 	}
 }
@@ -413,22 +428,13 @@ func checkK002(p *Project, r *reporter) {
 
 var noneRe = regexp.MustCompile(`(?i)^(?:none|nothing|no changes|no uncommitted|clean)\b`)
 
-// changedFiles is git status without the handoff's own files.
+// changedFiles are the uncommitted files, without the handoff's own files.
 func changedFiles(p *Project) []string {
 	var out []string
-	for _, l := range p.Git.Status() {
-		if len(l) < 4 {
-			continue
+	for _, path := range p.Git.Changed() {
+		if !OwnFile(path) {
+			out = append(out, path)
 		}
-		path := l[3:]
-		if i := strings.Index(path, " -> "); i >= 0 {
-			path = path[i+4:]
-		}
-		path = strings.Trim(path, `"`)
-		if path == HandoffFile || path == ClaudeFile || path == ConfigFile || strings.HasPrefix(path, ".handoff/") {
-			continue
-		}
-		out = append(out, path)
 	}
 	return out
 }

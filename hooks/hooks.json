@@ -1,12 +1,31 @@
 {
-  "description": "Loads HANDOFF.md at session start and checks HANDOFF.md and CLAUDE.md when Claude stops.",
+  "description": "Loads HANDOFF.md at session start, checks HANDOFF.md and CLAUDE.md when Claude stops, and keeps the summary short when a chat is compacted.",
   "hooks": {
     "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook session-start",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check",
+            "args": [
+              "hook",
+              "session-start"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check",
+            "args": [
+              "hook",
+              "pre-compact"
+            ],
             "timeout": 10
           }
         ]
@@ -17,7 +36,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check\" hook stop --mode block",
+            "command": "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check",
+            "args": [
+              "hook",
+              "stop"
+            ],
             "timeout": 10
           }
         ]
