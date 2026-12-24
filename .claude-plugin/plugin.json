@@ -1,6 +1,6 @@
 {
   "name": "handoff",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Keeps CLAUDE.md and HANDOFF.md in shape: loads the handoff at session start, checks it on stop, and moves lasting notes when a task is done.",
   "author": {
     "name": "notuff"

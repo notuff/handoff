@@ -80,3 +80,39 @@ func TestGitDirOfLinkedWorkTree(t *testing.T) {
 		}
 	}
 }
+
+// Git puts a file it does not track in one work tree only.
+func TestMainRoot(t *testing.T) {
+	root := tree(t, "main/.git/worktrees/wt/", "main/app/", "wt/app/src/", "sub/module/", "bare.git/worktrees/b/", "b/")
+	put := func(file, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(file)), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("wt/.git", "gitdir: "+filepath.ToSlash(filepath.Join(root, "main/.git/worktrees/wt"))+"\n")
+	put("main/.git/worktrees/wt/commondir", "../..\n")
+	put("sub/module/.git", "gitdir: ../../main/.git\n")
+	put("b/.git", "gitdir: "+filepath.ToSlash(filepath.Join(root, "bare.git/worktrees/b"))+"\n")
+	put("bare.git/worktrees/b/commondir", "../..\n")
+	want := func(when, from, to string) {
+		t.Helper()
+		if to != "" {
+			to = filepath.Join(root, filepath.FromSlash(to))
+		}
+		if got := MainRoot(filepath.Join(root, filepath.FromSlash(from))); got != to {
+			t.Errorf("%s: from %s: got %q, want %q", when, from, got, to)
+		}
+	}
+	want("no handoff anywhere", "wt/app/src", "")
+	put("main/HANDOFF.md", "# H\n")
+	want("handoff at the top", "wt/app/src", "main")
+	put("main/app/HANDOFF.md", "# H\n")
+	want("handoff in a subfolder", "wt/app/src", "main/app")
+	want("handoff in a subfolder, chat at the top", "wt", "main")
+	want("the main work tree itself", "main/app", "")
+	want("a submodule", "sub/module", "")
+	want("a work tree of a bare repository", "b", "")
+	put("wt/HANDOFF.md", "# H\n")
+	want("the work tree has its own", "wt/app/src", "")
+}

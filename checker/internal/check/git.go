@@ -228,15 +228,60 @@ func GitDir(dir string) (top, gitDir string) {
 	}
 }
 
-// CommitFiles returns the files under root that the commits change; merges
-// list none. A rev may be a range. ok is false when git cannot tell.
-func (g *RealGit) CommitFiles(revs ...string) (files []string, ok bool) {
+// Commit is a commit with the files under the project root that it changes.
+type Commit struct {
+	ID    string
+	Files []string
+}
+
+// CommitFiles returns the last 50 of the commits, in the order git lists them.
+// A merge has no files. A rev may be a range. ok is false when git cannot
+// tell.
+func (g *RealGit) CommitFiles(revs ...string) (commits []Commit, ok bool) {
 	if len(revs) > 50 {
 		revs = revs[len(revs)-50:]
 	}
-	args := []string{"-c", "core.quotepath=false", "log", "--no-walk", "--name-only", "--format=", "--relative"}
+	args := []string{"-c", "core.quotepath=false", "log", "--no-walk", "--name-only", "--format=commit %H", "--relative"}
 	out, err := g.run(append(args, revs...)...)
-	return splitLines(out), err == nil
+	for _, ln := range splitLines(out) {
+		if id, ok := strings.CutPrefix(ln, "commit "); ok && len(id) >= 40 && !strings.Contains(id, " ") {
+			commits = append(commits, Commit{ID: id})
+		} else if n := len(commits); ln != "" && n > 0 {
+			commits[n-1].Files = append(commits[n-1].Files, ln)
+		}
+	}
+	return commits, err == nil
+}
+
+// MainRoot returns the project folder in the main work tree when dir is in a
+// linked one that has no HANDOFF.md and the main one has: git leaves a file
+// that it ignores out of linked work trees. Else it returns "".
+func MainRoot(dir string) string {
+	top, dot := GitDir(dir)
+	if top == "" || hasHandoff(FindRoot(dir)) {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(dot, "commondir")) // only a linked work tree has it
+	if err != nil {
+		return ""
+	}
+	common := filepath.FromSlash(strings.TrimSpace(string(data)))
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dot, common)
+	}
+	rel, err := filepath.Rel(top, dir)
+	if err != nil || filepath.Base(common) != ".git" {
+		return "" // a bare repository has no main work tree
+	}
+	if root := FindRoot(filepath.Join(filepath.Dir(common), rel)); hasHandoff(root) {
+		return root
+	}
+	return ""
+}
+
+func hasHandoff(root string) bool {
+	_, err := os.Stat(filepath.Join(root, HandoffFile))
+	return err == nil
 }
 
 // OwnFile reports whether path, relative to the project root, is one of the

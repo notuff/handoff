@@ -10,6 +10,12 @@ import (
 	"testing"
 )
 
+// The settings of the person who runs the tests must not count.
+func TestMain(m *testing.M) {
+	os.Setenv("HANDOFF_CONFIG", "")
+	os.Exit(m.Run())
+}
+
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	base := []string{"-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main"}
@@ -94,10 +100,10 @@ func rules(r result) string {
 
 // TestRealGit runs the CLI on a real git repository, for the K rules.
 func TestRealGit(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	t.Setenv("HANDOFF_CONFIG", "")
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	writeFile(t, dir, "src/client.go", "package client\n")
@@ -126,7 +132,6 @@ func TestRealGit(t *testing.T) {
 }
 
 func TestHookStopPrintsNothingOutsideHandoffProjects(t *testing.T) {
-	t.Setenv("HANDOFF_CONFIG", "")
 	dir := t.TempDir()
 	var out, errOut bytes.Buffer
 	in := strings.NewReader(`{"cwd": ` + jsonString(dir) + `, "hook_event_name": "Stop", "stop_hook_active": false}`)
@@ -136,7 +141,6 @@ func TestHookStopPrintsNothingOutsideHandoffProjects(t *testing.T) {
 }
 
 func TestExitCodeOnError(t *testing.T) {
-	t.Setenv("HANDOFF_CONFIG", "")
 	dir := t.TempDir()
 	writeFile(t, dir, "CLAUDE.md", claudeText) // HANDOFF.md missing: H001
 	r, code := runJSON(t, dir)
@@ -153,7 +157,6 @@ func jsonString(s string) string {
 // hookStop runs the Stop hook as Claude Code does and returns its output.
 func hookStop(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	t.Setenv("HANDOFF_CONFIG", "")
 	var out, errOut bytes.Buffer
 	in := strings.NewReader(`{"cwd":` + jsonString(dir) + `}`)
 	if code := run(append([]string{"hook", "stop"}, args...), in, &out, &errOut); code != 0 || errOut.Len() > 0 {
@@ -180,9 +183,11 @@ func TestHookStopFollowsTheStopModeSetting(t *testing.T) {
 // The hook tests use a made-up repository; this one checks what they assume
 // about git's own files and output.
 func TestHookStopSeesWorkInRealGit(t *testing.T) {
+	t.Parallel()
 	general := strings.Replace(codingHandoff, "**Profile:** coding", "**Profile:** general", 1)
 	for name, text := range map[string]string{"general": general, "coding": codingHandoff} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			top := t.TempDir()
 			root := filepath.Join(top, "sub dir") // the project is not the top of the repo
 			git(t, top, "init", "-q")
@@ -235,13 +240,59 @@ func TestHookStopSeesWorkInRealGit(t *testing.T) {
 			commit(tree, "linked")
 			asks(linked, "commit in a linked work tree", true)
 			asks(root, "that commit was not made here", false)
+
+			// The branch has another HANDOFF.md, which knows nothing of the
+			// commit that was made just before.
+			writeFile(t, root, "src/last.go", "package src\n")
+			commit(top, "last")
+			git(t, top, "checkout", "-q", "HEAD~3")
+			asks(root, "commit, then a checkout with another HANDOFF.md", true)
 		})
+	}
+}
+
+// Git leaves a HANDOFF.md that it ignores out of a linked work tree. The chat
+// there needs the one that exists, not a second one.
+func TestSessionStartInALinkedWorkTree(t *testing.T) {
+	t.Parallel()
+	top := t.TempDir()
+	git(t, top, "init", "-q")
+	writeFile(t, top, ".gitignore", ".handoff/\n/HANDOFF.md\n")
+	writeFile(t, top, "CLAUDE.md", claudeText)
+	writeFile(t, top, "src/client.go", "package src\n")
+	git(t, top, "add", "-A")
+	git(t, top, "commit", "-q", "-m", "start")
+	writeFile(t, top, "HANDOFF.md", codingHandoff)
+	tree := filepath.Join(t.TempDir(), "tree")
+	git(t, top, "worktree", "add", "-q", "-b", "wt", tree)
+
+	cwd, _ := json.Marshal(filepath.Join(tree, "src"))
+	var out, errOut bytes.Buffer
+	run([]string{"hook", "session-start"}, strings.NewReader(`{"cwd":`+string(cwd)+`}`), &out, &errOut)
+	var got struct {
+		Out struct {
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %q %q", err, out.String(), errOut.String())
+	}
+	text := got.Out.Context
+	if !strings.Contains(text, "Add retries.") || !strings.Contains(text, "linked work tree") || !strings.Contains(text, filepath.Join(filepath.Base(top), "HANDOFF.md")) {
+		t.Errorf("want the handoff of the main work tree and its path, got %q", text)
+	}
+	if strings.Contains(text, "/handoff:init") {
+		t.Errorf("must not ask for a second HANDOFF.md: %q", text)
+	}
+	if _, err := os.Stat(filepath.Join(tree, ".handoff")); err == nil {
+		t.Error("a cache was written in the linked work tree")
 	}
 }
 
 // In a project in a subfolder, the handoff's own files and files elsewhere in
 // the repository are not uncommitted changes of the project.
 func TestUncommittedChangesInASubfolderProject(t *testing.T) {
+	t.Parallel()
 	top := t.TempDir()
 	root := filepath.Join(top, "app")
 	git(t, top, "init", "-q")
@@ -296,7 +347,6 @@ func TestStopStartsGitOnlyForWhatItNeeds(t *testing.T) {
 // The inputs follow the examples in Claude Code's hook reference
 // (https://code.claude.com/docs/en/hooks), so that a renamed field shows up.
 func TestHooksReadClaudeCodesInput(t *testing.T) {
-	t.Setenv("HANDOFF_CONFIG", "")
 	root := t.TempDir()
 	general := strings.Replace(codingHandoff, "**Profile:** coding", "**Profile:** general", 1)
 	writeFile(t, root, "HANDOFF.md", general)
@@ -354,7 +404,6 @@ func TestHooksReadClaudeCodesInput(t *testing.T) {
 // work on Windows without Git Bash. "command" must then be a file: the script
 // bin/handoff-check, and next to it handoff-check.exe on Windows.
 func TestPluginHooksRun(t *testing.T) {
-	t.Setenv("HANDOFF_CONFIG", "")
 	data, err := os.ReadFile(filepath.Join("..", "hooks", "hooks.json"))
 	if err != nil {
 		t.Fatal(err)
