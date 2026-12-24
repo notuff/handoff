@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -51,19 +52,20 @@ type Env struct {
 		// changes whenever any of them changes.
 		State() string
 		// CommitFiles returns the files the commits change.
-		CommitFiles(revs ...string) ([]string, bool)
+		CommitFiles(revs ...string) ([]check.Commit, bool)
 	}
 	Today        time.Time
 	Now          time.Time
 	GlobalConfig string
 	Version      string
 	Mode         Mode // "" for the stop_mode setting
+	Linked       bool // SessionStart only: Root is the main work tree of the linked one the chat is in
 }
 
 const (
 	cacheDir     = ".handoff"
 	cacheFile    = "cache.json"
-	cacheVersion = 1
+	cacheVersion = 2    // 1: 0.1.0, which remembers only one held back chat
 	contextLimit = 9500 // Claude Code caps hook context at 10,000 characters
 )
 
@@ -76,7 +78,9 @@ type Cache struct {
 	Reported []string          `json:"reported"`
 	Progress *Progress         `json:"progress,omitempty"`
 	Chats    []chatMark        `json:"chats,omitempty"`
-	Blocked  string            `json:"blocked,omitempty"` // chat whose last Stop this hook blocked
+	Held     []string          `json:"held,omitempty"` // chats whose last Stop this hook held back
+
+	known bool // read from the file, so Held can be relied on
 }
 
 // gitSnap is the git state of one hook run, read once.
@@ -95,19 +99,28 @@ func hash(b []byte) string {
 }
 
 func fileHash(root, name string) string {
-	data, err := os.ReadFile(filepath.Join(root, name))
+	data, err := check.ReadFile(filepath.Join(root, name))
 	if err != nil {
 		return "missing"
 	}
 	return hash(data)
 }
 
-// inputs are the hashes that decide whether the Stop hook must run again.
-func inputs(env Env, g gitSnap) map[string]string {
+func docHash(d *check.Doc) string {
+	if !d.Exists {
+		return "missing"
+	}
+	return hash([]byte(d.Text))
+}
+
+// load reads the project, and the hashes that decide whether the Stop hook
+// must run the rules again. A file can change while a hook runs, so nothing
+// reads HANDOFF.md or CLAUDE.md a second time: the hash, and the text that
+// SessionStart prints, are those of what the rules saw. The settings are
+// hashed before they are read: a change in between makes the rules run again.
+func load(env Env, g gitSnap) (*check.Project, map[string]string) {
 	in := map[string]string{
 		"checker": env.Version,
-		"handoff": fileHash(env.Root, check.HandoffFile),
-		"claude":  fileHash(env.Root, check.ClaudeFile),
 		"config":  fileHash(env.Root, check.ConfigFile),
 		"global":  "none",
 		"git":     g.hash,
@@ -115,7 +128,9 @@ func inputs(env Env, g gitSnap) map[string]string {
 	if env.GlobalConfig != "" {
 		in["global"] = fileHash(filepath.Dir(env.GlobalConfig), filepath.Base(env.GlobalConfig))
 	}
-	return in
+	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
+	in["handoff"], in["claude"] = docHash(p.Handoff), docHash(p.Claude)
+	return p, in
 }
 
 // snapGit reads the git state the rules and the progress tracking depend on.
@@ -142,15 +157,40 @@ func snapGit(env Env) gitSnap {
 		}
 		g.head, g.branch = check.Head(state)
 	}
-	if _, dot := check.GitDir(env.Root); dot != "" {
-		g.logPath = filepath.Join(dot, "logs", "HEAD")
-	}
+	g.logPath = reflog(env.Root)
 	if fi, err := os.Stat(g.logPath); err == nil {
 		g.log = fi.Size()
 	} else if g.head != "" {
 		g.log = -1 // there are commits, but no reflog
 	}
 	return g
+}
+
+// reflog returns the path of git's reflog of HEAD, "" outside a repository.
+func reflog(root string) string {
+	if _, dot := check.GitDir(root); dot != "" {
+		return filepath.Join(dot, "logs", "HEAD")
+	}
+	return ""
+}
+
+// takeTurn reads the git state and gives this hook its turn with the cache
+// (see lock). Starting git is the slow part, so that comes before the turn.
+// Another chat may record newer commits in between; commits are counted in
+// the reflog, so reading its size again is enough. Without a reflog the git
+// state has to be read during the turn.
+func takeTurn(env Env) (g gitSnap, unlock func(), ok bool) {
+	log := reflog(env.Root)
+	if _, err := os.Stat(log); err != nil {
+		unlock, ok = lock(env.Root)
+		return snapGit(env), unlock, ok
+	}
+	g = snapGit(env)
+	unlock, ok = lock(env.Root)
+	if fi, err := os.Stat(log); err == nil {
+		g.log = fi.Size()
+	}
+	return g, unlock, ok
 }
 
 // cheapHead reads the branch and the commit id of HEAD from the files in
@@ -180,7 +220,7 @@ func cheapHead(root string) (branch, head string) {
 }
 
 func profileOf(root string) string {
-	data, err := os.ReadFile(filepath.Join(root, check.HandoffFile))
+	data, err := check.ReadFile(filepath.Join(root, check.HandoffFile))
 	p := &check.Project{Handoff: check.ParseDoc(check.HandoffFile, data, err == nil)}
 	return p.Profile()
 }
@@ -222,13 +262,18 @@ func sameInputs(a, b map[string]string) bool {
 func loadCache(root string) Cache {
 	var c Cache
 	data, err := os.ReadFile(filepath.Join(root, cacheDir, cacheFile))
-	if err != nil || json.Unmarshal(data, &c) != nil || c.Version != cacheVersion {
+	if err != nil || json.Unmarshal(data, &c) != nil || c.Version < 1 || c.Version > cacheVersion {
 		return Cache{Version: cacheVersion}
 	}
+	// Two versions can take turns in one folder, because a chat keeps the
+	// version it started with.
+	c.known = c.Version == cacheVersion
+	c.Version = cacheVersion
 	return c
 }
 
-func saveCache(root string, c Cache) error {
+// makeCacheDir makes the folder for the cache and keeps it out of git.
+func makeCacheDir(root string) error {
 	dir := filepath.Join(root, cacheDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -237,6 +282,14 @@ func saveCache(root string, c Cache) error {
 	if _, err := os.Stat(ignore); errors.Is(err, os.ErrNotExist) {
 		_ = os.WriteFile(ignore, []byte("# Written by handoff: this folder is a local cache.\n*\n"), 0o644)
 	}
+	return nil
+}
+
+func saveCache(root string, c Cache) error {
+	if err := makeCacheDir(root); err != nil {
+		return err
+	}
+	dir := filepath.Join(root, cacheDir)
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -251,11 +304,31 @@ func saveCache(root string, c Cache) error {
 		return err
 	}
 	tmp.Close()
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, cacheFile)); err != nil {
-		os.Remove(tmp.Name())
-		return err
+	// On Windows this fails while another program, such as a virus scanner,
+	// has the file open.
+	for try := 0; ; try++ {
+		if err = os.Rename(tmp.Name(), filepath.Join(dir, cacheFile)); err == nil {
+			return nil
+		}
+		if try == 50 {
+			os.Remove(tmp.Name())
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	return nil
+}
+
+// hold returns the chats that are held back, with or without the given one.
+// Two chats can work in one folder, so one must not wipe out the other.
+func hold(held []string, id string, on bool) []string {
+	if id == "" || on == slices.Contains(held, id) {
+		return held
+	}
+	if !on {
+		return slices.DeleteFunc(slices.Clone(held), func(h string) bool { return h == id })
+	}
+	held = append(slices.Clone(held), id)
+	return held[max(len(held)-maxChats, 0):]
 }
 
 func exists(root, name string) bool {
@@ -264,7 +337,7 @@ func exists(root, name string) bool {
 }
 
 func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
-	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats, Blocked: old.Blocked}
+	c := Cache{Version: cacheVersion, Inputs: in, Reported: []string{}, Progress: old.Progress, Chats: old.Chats, Held: old.Held}
 	for _, f := range fs {
 		c.Reported = append(c.Reported, f.Key)
 		if f.Rule == "S001" {
@@ -281,7 +354,8 @@ func newCache(in map[string]string, fs []check.Finding, old Cache) Cache {
 //     hashes) or a secret was found then, and only findings not reported
 //     before are reported. S001 is reported on every Stop until it is gone.
 //   - A new error blocks the stop once in Block mode. The hook never blocks
-//     twice in a row, so it cannot loop.
+//     twice in a row, so it cannot loop. That rests on the cache: when this
+//     Stop cannot be recorded there, it only shows what it found.
 //   - With auto on (the default) and in Block mode, it also asks the agent
 //     to update HANDOFF.md after work it does not cover yet (see due), and to
 //     run /handoff:done once when every item under "Open" is ticked, and to
@@ -292,18 +366,22 @@ func Stop(env Env, in Input) ([]byte, error) {
 	if !exists(env.Root, check.HandoffFile) && !exists(env.Root, check.ConfigFile) {
 		return nil, nil
 	}
-	g := snapGit(env)
-	ins := inputs(env, g)
+	g, unlock, turn := takeTurn(env)
+	defer unlock()
+	p, ins := load(env, g)
+	// With a file that cannot be read now, the hook does not know enough to
+	// hold Claude back or to record anything. The next Stop looks again.
+	turn = turn && len(p.Unreadable) == 0
 	old := loadCache(env.Root)
-	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
 	mode := env.Mode
 	if mode == "" {
 		mode = Mode(p.Config.StopMode)
 	}
 	// The agent may be continuing because of another hook, such as a /goal
-	// that keeps it going for hours. Only our own block holds us back.
-	ours := in.StopHookActive && (in.SessionID == "" || in.SessionID == old.Blocked)
-	mayBlock := mode == Block && !ours
+	// that keeps it going for hours. Only our own block holds us back, or
+	// one we may have made when the cache is gone.
+	ours := in.StopHookActive && (in.SessionID == "" || !old.known || slices.Contains(old.Held, in.SessionID))
+	mayBlock := mode == Block && !ours && turn
 
 	next, changed := old, false
 	var fresh []check.Finding
@@ -322,9 +400,9 @@ func Stop(env Env, in Input) ([]byte, error) {
 	}
 	var asks []string
 	if p.Handoff.Exists {
-		pr := follow(old.Progress, ins["handoff"], g, env.Now)
+		pr := follow(env, p, in, old.Progress, ins["handoff"], g)
 		canAsk := p.Config.Auto && mayBlock
-		what := due(env, p, &pr, g, canAsk)
+		what := due(env, p, in, &pr, g, canAsk)
 		big := false
 		if limit := p.Config.OffloadAt; canAsk && limit > 0 {
 			tokens := chatTokens(in.TranscriptPath)
@@ -343,21 +421,21 @@ func Stop(env Env, in Input) ([]byte, error) {
 			asks = append(asks, askClose)
 			pr.Closed = taskKey(p)
 		}
-		if old.Progress == nil || pr != *old.Progress {
+		if old.Progress == nil || !reflect.DeepEqual(pr, *old.Progress) {
 			next.Progress, changed = &pr, true
 		}
 	}
 	errs, _ := check.Counts(fresh)
 	blocks := mayBlock && errs > 0 || len(asks) > 0
-	if blocks && next.Blocked != in.SessionID {
-		next.Blocked, changed = in.SessionID, true
-	}
-	if !blocks && in.SessionID != "" && next.Blocked == in.SessionID {
-		next.Blocked, changed = "", true
+	if held := hold(old.Held, in.SessionID, blocks); !slices.Equal(held, old.Held) {
+		next.Held, changed = held, true
 	}
 	var saveErr error
-	if changed {
+	if changed && turn {
 		saveErr = saveCache(env.Root, next)
+	}
+	if saveErr != nil {
+		mayBlock, asks = false, nil
 	}
 	if len(fresh) == 0 && len(asks) == 0 {
 		return nil, saveErr
@@ -396,8 +474,8 @@ func Stop(env Env, in Input) ([]byte, error) {
 }
 
 const (
-	askUpdate  = "handoff: %s since HANDOFF.md last changed. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Overwrite it; don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
-	askOffload = "handoff: this chat holds %s. Move its state into HANDOFF.md now, so that a new session can carry on without this chat: the task and what the user asked for, what is done and the next step, decisions with their reasons, what was tried and failed, and under \"Key files\" the files to read (their paths, not their content). Overwrite it and keep it short. Then tell the user in a sentence or two that the state is in HANDOFF.md, and that /clear, now or before a longer break, carries on from it with a small chat. If you are in the middle of something that still needs this chat, tell them that instead.\n"
+	askUpdate  = "handoff: %s. Update HANDOFF.md now, so that another session or account can carry on from it: \"Working on\", \"Done\", \"Open\", \"Code state\", and new decisions or lessons under \"Still to move\". Read HANDOFF.md again first: another session may have changed it, and what it says about other work must stay. Don't add a log. Tell the user in a few words that you updated it. If it already covers this work, or the work is not worth keeping, leave it as it is.\n"
+	askOffload = "handoff: this chat holds %s. Move its state into HANDOFF.md now, so that a new session can carry on without this chat: the task and what the user asked for, what is done and the next step, decisions with their reasons, what was tried and failed, and under \"Key files\" the files to read (their paths, not their content). Read HANDOFF.md again first: another session may have changed it, and what it says about other work must stay. Keep it short and don't add a log. Then tell the user in a sentence or two that the state is in HANDOFF.md, and that /clear, now or before a longer break, carries on from it with a small chat. If you are in the middle of something that still needs this chat, tell them that instead.\n"
 	askClose   = "handoff: every item under \"Open\" in HANDOFF.md is ticked, so the task looks done. Run /handoff:done now: it shows the user the change to CLAUDE.md and waits for their yes before it resets HANDOFF.md. If more work on this task is coming, add it under \"Open\" instead.\n"
 	askInit    = "handoff: this project has no HANDOFF.md yet. Before you start work that changes files here (not for a quick question), run /handoff:init yourself, as its section \"When you run it on your own\" says, and tell the user in a line what you created.\n"
 
@@ -436,21 +514,34 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 		}
 		return nil, nil
 	}
-	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
-	g := snapGit(env) // first, so that the rules can use its git status
+	g, unlock, turn := takeTurn(env) // first, so that the rules can use its git status
+	defer unlock()
+	p, ins := load(env, g)
+	if !p.Handoff.Exists {
+		return contextJSON("handoff: HANDOFF.md could not be read just now: another program may have it open. Read it before you start, and don't make a new one.", "")
+	}
+	turn = turn && len(p.Unreadable) == 0
 	findings := check.Run(p)
-	ins := inputs(env, g)
 	old := loadCache(env.Root)
-	pr := follow(old.Progress, ins["handoff"], g, env.Now)
+	pr := follow(env, p, in, old.Progress, ins["handoff"], g)
 	behind := uncovered(env, pr, g)
+	if behind != "" {
+		pr.tell(in.SessionID, g.log)
+	}
 	offer := p.Config.Auto && p.AllTicked() && pr.Closed != taskKey(p)
 	if offer {
 		pr.Closed = taskKey(p)
 	}
 	old.Progress = &pr
-	saveErr := saveCache(env.Root, newCache(ins, findings, old))
+	var saveErr error
+	if turn {
+		saveErr = saveCache(env.Root, newCache(ins, findings, old))
+	}
 
 	var b strings.Builder
+	if env.Linked {
+		b.WriteString("handoff: this folder is a linked work tree, and git leaves HANDOFF.md out of it. This project's HANDOFF.md is " + filepath.Join(env.Root, check.HandoffFile) + ". Keep the state of your work there, next to what it says about other work, and don't make a second one here.\n")
+	}
 	secret := false
 	for _, f := range findings {
 		if f.Rule == "S001" && f.File == check.HandoffFile {
@@ -463,9 +554,9 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 	}
 	switch {
 	case behind != "" && !p.WorkingFilled():
-		b.WriteString("handoff: HANDOFF.md names no open task, but " + behind + " since it last changed. To carry on with recent work, check git log and git status.\n")
+		b.WriteString("handoff: HANDOFF.md names no open task, but " + behind + ". To carry on with recent work, check git log and git status.\n")
 	case behind != "":
-		b.WriteString("handoff: HANDOFF.md may be behind: " + behind + " since it last changed. Check git log and git status before you rely on it.\n")
+		b.WriteString("handoff: HANDOFF.md may be behind: " + behind + ". Check git log and git status before you rely on it.\n")
 	case len(findings) == 0:
 		b.WriteString("handoff: HANDOFF.md checks clean. It holds the state of the work in progress; read it before you start.\n")
 	}
@@ -475,11 +566,7 @@ func SessionStart(env Env, in Input) ([]byte, error) {
 	if secret {
 		b.WriteString("\nHANDOFF.md was not loaded because it holds a secret (S001). Ask the user to remove it; do not open the file to read the value.\n")
 	} else {
-		data, err := os.ReadFile(filepath.Join(env.Root, check.HandoffFile))
-		if err != nil {
-			return nil, err
-		}
-		text := strings.ReplaceAll(string(data), "\r\n", "\n")
+		text := p.Handoff.Text
 		room := contextLimit - b.Len() - 200
 		if room < 0 {
 			room = 0

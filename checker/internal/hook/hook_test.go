@@ -17,7 +17,7 @@ var fakeKey = "AKIA" + "IOSFODNN7EXAMPLE"
 
 type noRepo struct{ check.NoGit }
 
-func (noRepo) CommitFiles(...string) ([]string, bool) { return nil, false }
+func (noRepo) CommitFiles(...string) ([]check.Commit, bool) { return nil, false }
 
 func (noRepo) State() string { return "" }
 

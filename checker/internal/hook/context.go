@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/notuff/handoff/checker/internal/check"
@@ -148,7 +147,7 @@ func coldChat(p *check.Project, in Input, behind string) string {
 	case !p.WorkingFilled():
 		return msg + "For something new, /clear starts with a small chat. HANDOFF.md names no open task, so what only this chat knows would be lost."
 	case behind != "":
-		return msg + "/clear carries on from HANDOFF.md with a small chat, but the file may be behind: " + behind + " since it last changed."
+		return msg + "/clear carries on from HANDOFF.md with a small chat, but the file may be behind: " + behind + "."
 	}
 	return msg + "/clear carries on from HANDOFF.md with a small chat."
 }
@@ -166,13 +165,9 @@ func PreCompact(env Env, in Input) ([]byte, error) {
 	if in.AgentID != "" {
 		return nil, nil // a subagent; the handoff is not about its work
 	}
-	data, err := os.ReadFile(filepath.Join(env.Root, check.HandoffFile))
-	if err != nil {
-		return nil, nil
-	}
 	p := check.Load(env.Root, env.Git, env.Today, env.GlobalConfig)
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	if !p.Config.Auto || p.Config.OffloadAt <= 0 || !p.WorkingFilled() || len(text) > maxOffloaded {
+	text := p.Handoff.Text
+	if !p.Handoff.Exists || !p.Config.Auto || p.Config.OffloadAt <= 0 || !p.WorkingFilled() || len(text) > maxOffloaded {
 		return nil, nil
 	}
 	for _, f := range check.Run(p) {
@@ -180,12 +175,13 @@ func PreCompact(env Env, in Input) ([]byte, error) {
 			return nil, nil
 		}
 	}
-	g := snapGit(env)
-	pr := follow(loadCache(env.Root).Progress, hash(data), g, env.Now)
+	g, unlock, _ := takeTurn(env)
+	defer unlock()
+	pr := follow(env, p, in, loadCache(env.Root).Progress, docHash(p.Handoff), g)
 	var b strings.Builder
 	b.WriteString("HANDOFF.md, shown below, is loaded again right after this compaction, so don't repeat what it says; refer to it. Keep the summary short and spend it on what the file does not hold: the user's latest requests, corrections and limits, in the user's own words; what was being done at this moment and the next step; findings, exact names and values that are still needed; what was tried and failed; and anything promised to the user. When in doubt, keep it.\n")
 	if behind := uncovered(env, pr, g); behind != "" {
-		b.WriteString("HANDOFF.md may be behind: " + behind + " since it last changed. Describe that work in full.\n")
+		b.WriteString("HANDOFF.md may be behind: " + behind + ". Describe that work in full.\n")
 	}
 	b.WriteString("\n--- HANDOFF.md ---\n" + text)
 	return []byte(b.String()), nil

@@ -67,10 +67,11 @@ func GlobalConfigPath() string {
 // ConfigProblem is a line in a settings file that has no effect. Msg never
 // repeats a value: the personal file may hold names that must stay private.
 type ConfigProblem struct {
-	File    string
-	Line    int
-	Msg     string
-	Unknown bool // readable, but there is no such setting
+	File       string
+	Line       int
+	Msg        string
+	Unknown    bool // readable, but there is no such setting
+	Unreadable bool // the whole file cannot be read now
 }
 
 // LoadConfig reads the global file (if any), then the project's
@@ -84,15 +85,16 @@ func LoadConfig(root, globalPath string) (Config, []ConfigProblem) {
 			continue
 		}
 		file := filepath.Base(p)
-		data, err := os.ReadFile(p)
+		data, err := ReadFile(p)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			problems = append(problems, ConfigProblem{File: file, Msg: "the file cannot be read"})
+			problems = append(problems, ConfigProblem{File: file, Msg: "the file cannot be read", Unreadable: true})
 			continue
 		}
-		settings, bad := parseTOML(string(data))
+		text := Decode(data)
+		settings, bad := parseTOML(text)
 		for _, s := range settings {
 			if msg, known := c.set(s); msg != "" {
 				bad = append(bad, ConfigProblem{Line: s.line, Msg: msg, Unknown: !known})
@@ -100,6 +102,8 @@ func LoadConfig(root, globalPath string) (Config, []ConfigProblem) {
 		}
 		for _, b := range bad {
 			b.File = file
+			// A line that is no setting can hold anything.
+			b.Msg = maskSecrets(b.Msg, b.Msg, strings.Split(text, "\n")[b.Line-1])
 			problems = append(problems, b)
 		}
 	}

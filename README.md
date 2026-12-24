@@ -1,6 +1,6 @@
 # handoff
 
-> Early stage: version 0.1.0. The format (`SPEC.md`) may still change. Feedback is welcome.
+> Early stage: version 0.1.1. The format (`SPEC.md`) may still change. Feedback is welcome.
 
 A Claude Code plugin that keeps an agent's two memory files in good shape:
 
@@ -31,6 +31,7 @@ You don't have to remember the commands. With `auto` on (the default), the hooks
 
 - **Keep `HANDOFF.md` current:** the Stop hook asks Claude to update it after a new commit that it doesn't cover yet, once per commit. In a coding project it also asks after changed files that aren't committed, at most every 20 minutes. Switching branches, pulling, and commits of only the handoff files don't count.
 - **Say when it is behind:** if a session stopped before it could update `HANDOFF.md`, for example at its usage limit, the next session is told that work happened since and to check git first.
+- **Several chats in one folder:** when one chat changes `HANDOFF.md` without knowing of a commit that another chat made, the chat that made it is asked to add it, and the next session is told which commit is missing. To find out who made a commit and who changed the file, the hooks look up tool calls and their times in the transcripts that Claude Code keeps of this project on your own disk. They keep only commit ids, times and session ids, in `.handoff/`.
 - **Close a finished task:** when every item under "Open" is ticked, Claude runs `/handoff:done`. It still shows you the change to `CLAUDE.md` and waits for your yes.
 - **Set up new projects:** in a git project that has a `CLAUDE.md` but no `HANDOFF.md`, Claude creates `HANDOFF.md` before it starts changing files, keeps it out of git, and tells you. It doesn't touch `CLAUDE.md` or anything else: run `/handoff:init` yourself for the full setup.
 
