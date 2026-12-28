@@ -359,15 +359,24 @@ func isWork(c check.Commit) bool {
 }
 
 // newCommits returns the commits that madeCommits looks at, and whether a
-// merge is among them.
+// merge is among them. A fast-forward to a commit that was made here, such as
+// merging a local branch whose commits were already asked about, is no merge:
+// it brings nothing new.
 func newCommits(g gitSnap, size int64, head string) (revs []string, merged bool) {
 	switch {
 	case g.log >= 0:
-		for _, e := range readReflog(g.logPath, size) {
+		made := map[string]bool{}
+		for _, e := range readReflog(g.logPath, max(size-reflogLookBack, 0)) {
+			if e.kind == commitEntry {
+				made[e.id] = true
+			}
+			if e.end <= size {
+				continue
+			}
 			if e.kind == commitEntry {
 				revs = append(revs, e.id)
 			}
-			merged = merged || e.kind == mergeEntry
+			merged = merged || e.kind == mergeEntry && !(e.ff && made[e.id])
 		}
 		return revs, merged
 	case g.head == head || g.head == "":
@@ -384,9 +393,14 @@ const (
 	mergeEntry
 )
 
+// reflogLookBack is how much of the reflog before the new part newCommits
+// reads to find the commits made here.
+const reflogLookBack = 256 << 10
+
 // logEntry is a line in git's reflog.
 type logEntry struct {
 	kind   int
+	ff     bool   // a merge that was a fast-forward
 	id     string // the commit HEAD moved to
 	amends string // the commit it replaces, "" for none
 	at     int64  // Unix time
@@ -417,6 +431,7 @@ func readReflog(path string, from int64) (entries []logEntry) {
 		switch word, _, _ := strings.Cut(action, ":"); {
 		case word == "commit (merge)", strings.HasPrefix(word, "merge"):
 			e.kind = mergeEntry
+			e.ff = strings.Contains(action, ": Fast-forward")
 		case strings.HasPrefix(word, "commit"), word == "cherry-pick", word == "revert", word == "am":
 			e.kind = commitEntry
 			if word == "commit (amend)" {

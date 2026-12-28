@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/notuff/handoff/checker/internal/check"
 )
 
 // The settings of the person who runs the tests must not count.
@@ -466,5 +469,22 @@ func TestHooksReadOddInput(t *testing.T) {
 
 	if _, err := readInput(strings.NewReader(`{"cwd": "x"`)); err == nil {
 		t.Error("cut-off JSON: want an error")
+	}
+}
+
+// New files count as work also when git is set to leave them out of status.
+func TestRealGitListsNewFilesWithShowUntrackedNo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	root := t.TempDir()
+	git(t, root, "init", "-q")
+	git(t, root, "config", "status.showUntrackedFiles", "no")
+	writeFile(t, root, "a.txt", "a\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "start")
+	writeFile(t, root, "new.go", "package x\n")
+	if got := check.NewRealGit(root).Changed(); !slices.Contains(got, "new.go") {
+		t.Fatalf("Changed() = %q, want new.go in it", got)
 	}
 }

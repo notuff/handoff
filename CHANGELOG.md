@@ -17,6 +17,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The hooks said nothing, and so missed a secret in `HANDOFF.md`, when their input was over 1 MB, which a long last answer can make, or when one field had an unexpected form, such as `context_tokens` written as `150000.0`. They now read input of any size up to 64 MB and keep the other fields when one is odd.
 - In a project without git, the hooks did nothing in a subfolder, so the Stop hook missed a secret in `HANDOFF.md` when Claude worked in `src/`. They now look up to the nearest folder with `HANDOFF.md` or `.handoff.toml`, but not above the home folder.
 - In a project in a subfolder of a git repository, a `.handoff.toml` at the top of the repository had no effect. Settings files now count from the top of the work tree down to the project, and the nearest one wins.
+- After merging a local branch whose commits were already asked about, with a fast-forward, the Stop hook asked about them again. A fast-forward to commits made in this repository no longer counts; one to fetched commits still does.
+- With `status.showUntrackedFiles=no` in git's settings, new files did not count as changed files. The hooks now ask git for them anyway.
 
 ## [0.1.1] - 2026-12-24
 
