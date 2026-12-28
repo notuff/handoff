@@ -77,7 +77,7 @@ In `.handoff.toml`, or in `~/.config/handoff/config.toml` for every project:
 
 ## Configuration
 
-None is needed. An optional `.handoff.toml` in the project changes the defaults:
+None is needed. An optional `.handoff.toml` in the project changes the defaults. In a monorepo, one at the top of the repository also counts for the projects below it, and the nearest file wins:
 
 ```toml
 private = true      # CLAUDE.md and HANDOFF.md stay out of git (rule P002)
