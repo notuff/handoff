@@ -434,3 +434,37 @@ func TestPluginHooksRun(t *testing.T) {
 		}
 	}
 }
+
+// One odd field, or a long last answer, must not make the hook drop its input:
+// a secret in HANDOFF.md would then go unreported.
+func TestHooksReadOddInput(t *testing.T) {
+	root := t.TempDir()
+	general := strings.Replace(codingHandoff, "**Profile:** coding", "**Profile:** general", 1)
+	writeFile(t, root, "HANDOFF.md", general+"\n- password: Zx9qT4mK8vB2nR7w\n")
+	writeFile(t, root, "CLAUDE.md", claudeText)
+	cwd := `"cwd": ` + jsonString(root)
+	for name, in := range map[string]string{
+		"context_tokens with a fraction": `{` + cwd + `, "session_id": "a", "context_tokens": 150000.0}`,
+		"context_tokens as text":         `{` + cwd + `, "session_id": "a", "context_tokens": "150000"}`,
+		"a 1.1 MB last answer":           `{` + cwd + `, "session_id": "a", "last_assistant_message": "` + strings.Repeat("x", 1100000) + `"}`,
+	} {
+		var out, errOut bytes.Buffer
+		if code := run([]string{"hook", "stop"}, strings.NewReader(in), &out, &errOut); code != 0 || errOut.Len() > 0 {
+			t.Errorf("%s: exit %d, stderr %q", name, code, errOut.String())
+		}
+		if !strings.Contains(out.String(), "S001") {
+			t.Errorf("%s: the secret was not reported: %q", name, out.String())
+		}
+	}
+
+	writeFile(t, root, "HANDOFF.md", general)
+	var out, errOut bytes.Buffer
+	in := `{` + cwd + `, "source": "resume", "context_tokens": 182340.0, "prompt_cache_likely_expired": true}`
+	if code := run([]string{"hook", "session-start"}, strings.NewReader(in), &out, &errOut); code != 0 || !strings.Contains(out.String(), "182,000") {
+		t.Errorf("session-start with 182340.0: exit %d, output %q, stderr %q", code, out.String(), errOut.String())
+	}
+
+	if _, err := readInput(strings.NewReader(`{"cwd": "x"`)); err == nil {
+		t.Error("cut-off JSON: want an error")
+	}
+}

@@ -12,6 +12,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - The checker moved from `bin/` to `libexec/`, because claude.ai refuses plugins with files in `bin/`. The hooks and skills now run it by its path, so it is no longer on the Bash tool's PATH.
 
+### Fixed
+
+- The hooks said nothing, and so missed a secret in `HANDOFF.md`, when their input was over 1 MB, which a long last answer can make, or when one field had an unexpected form, such as `context_tokens` written as `150000.0`. They now read input of any size up to 64 MB and keep the other fields when one is odd.
+
 ## [0.1.1] - 2026-12-24
 
 ### Changed
