@@ -71,13 +71,15 @@ func ReadFile(path string) ([]byte, error) {
 
 // FindRoot picks the project root for dir: the nearest folder, from dir up
 // to the top of its git work tree, that holds HANDOFF.md or .handoff.toml,
-// else the top of the work tree, else dir. A CLAUDE.md does not decide it,
-// because subfolders of a project may have their own. The Stop hook runs
-// this in every folder, so it does not start git.
+// else the top of the work tree. Outside git it looks up to the home folder
+// (or to the top of the disk when dir is not in it), else it is dir. A
+// CLAUDE.md does not decide it, because subfolders of a project may have their
+// own. The Stop hook runs this in every folder, so it does not start git.
 func FindRoot(dir string) string {
 	top, _ := GitDir(dir)
+	stop := top
 	if top == "" {
-		return dir
+		stop = homeOrTop(dir)
 	}
 	for d := dir; ; d = filepath.Dir(d) {
 		for _, f := range []string{HandoffFile, ConfigFile} {
@@ -85,10 +87,24 @@ func FindRoot(dir string) string {
 				return d
 			}
 		}
-		if d == top {
-			return top
+		if d == stop || filepath.Dir(d) == d {
+			if top != "" {
+				return top
+			}
+			return dir
 		}
 	}
+}
+
+// homeOrTop is the user's home folder when dir is in it, else the top of
+// dir's disk.
+func homeOrTop(dir string) string {
+	if home, err := os.UserHomeDir(); err == nil {
+		if rel, err := filepath.Rel(home, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return home
+		}
+	}
+	return filepath.VolumeName(dir) + string(filepath.Separator)
 }
 
 // Profile returns the profile named on the "**Profile:**" line, "general"

@@ -15,6 +15,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 ### Fixed
 
 - The hooks said nothing, and so missed a secret in `HANDOFF.md`, when their input was over 1 MB, which a long last answer can make, or when one field had an unexpected form, such as `context_tokens` written as `150000.0`. They now read input of any size up to 64 MB and keep the other fields when one is odd.
+- In a project without git, the hooks did nothing in a subfolder, so the Stop hook missed a secret in `HANDOFF.md` when Claude worked in `src/`. They now look up to the nearest folder with `HANDOFF.md` or `.handoff.toml`, but not above the home folder.
 
 ## [0.1.1] - 2026-12-24
 

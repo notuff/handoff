@@ -40,13 +40,28 @@ func TestFindRoot(t *testing.T) {
 		{"folder in between with settings", []string{".git/", "HANDOFF.md", "web/.handoff.toml", "web/src/"}, "web/src", "web"},
 		{"no handoff yet", []string{".git/", "CLAUDE.md", "web/CLAUDE.md"}, "web", "."},
 		{"a repository inside another", []string{".git/", "HANDOFF.md", "lib/.git/", "lib/src/"}, "lib/src", "lib"},
-		{"not in git", []string{"HANDOFF.md", "web/"}, "web", "web"},
+		{"not in git", []string{"HANDOFF.md", "web/src/"}, "web/src", "."},
+		{"not in git, settings above", []string{".handoff.toml", "web/"}, "web", "."},
+		{"not in git, nothing above", []string{"web/src/"}, "web/src", "web/src"},
 	} {
 		root := tree(t, c.files...)
 		got := FindRoot(filepath.Join(root, filepath.FromSlash(c.from)))
 		if want := filepath.Join(root, filepath.FromSlash(c.want)); got != want {
 			t.Errorf("%s: got %s, want %s", c.name, got, want)
 		}
+	}
+}
+
+// Outside git, FindRoot does not look above the home folder: a HANDOFF.md
+// there belongs to no project under it.
+func TestFindRootStopsAtHome(t *testing.T) {
+	root := tree(t, "HANDOFF.md", "home/web/")
+	home := filepath.Join(root, "home")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	from := filepath.Join(home, "web")
+	if got := FindRoot(from); got != from {
+		t.Fatalf("got %s, want %s", got, from)
 	}
 }
 
