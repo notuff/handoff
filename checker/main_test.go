@@ -402,7 +402,7 @@ func TestHooksReadClaudeCodesInput(t *testing.T) {
 
 // Claude Code starts the hooks without a shell (exec form), so that they also
 // work on Windows without Git Bash. "command" must then be a file: the script
-// bin/handoff-check, and next to it handoff-check.exe on Windows.
+// libexec/handoff-check, and next to it handoff-check.exe on Windows.
 func TestPluginHooksRun(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "hooks", "hooks.json"))
 	if err != nil {
@@ -424,7 +424,7 @@ func TestPluginHooksRun(t *testing.T) {
 			t.Fatalf("%s: want one hook", event)
 		}
 		h := file.Hooks[event][0].Hooks[0]
-		if h.Command != "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check" || len(h.Args) == 0 {
+		if h.Command != "${CLAUDE_PLUGIN_ROOT}/libexec/handoff-check" || len(h.Args) == 0 {
 			t.Errorf("%s: not in exec form: %q %q", event, h.Command, h.Args)
 			continue
 		}

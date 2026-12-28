@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs the handoff-check binary built for this platform, from bin/dist/.
-# On Windows, the hooks start bin/handoff-check.exe instead: they run without a
-# shell. Build it with: cd checker && go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
+# Runs the handoff-check binary built for this platform, from libexec/dist/.
+# On Windows, the hooks start libexec/handoff-check.exe instead: they run without a
+# shell. Build it with: cd checker && go build -o ../libexec/dist/handoff-check-<os>-<arch>[.exe] .
 # The Stop hook runs this after every answer, so it starts no subprocesses
 # when the shell already knows the platform (bash sets OSTYPE and HOSTTYPE).
 case "$0" in
@@ -29,7 +29,7 @@ ext=""
 bin="$dir/dist/handoff-check-$os-$arch$ext"
 
 if [ ! -f "$bin" ]; then
-  echo "handoff-check: no checker binary for $os-$arch (looked for bin/dist/handoff-check-$os-$arch$ext)." >&2
+  echo "handoff-check: no checker binary for $os-$arch (looked for libexec/dist/handoff-check-$os-$arch$ext)." >&2
   echo "handoff-check: reinstall the plugin, or build it from checker/ (see .github/CONTRIBUTING.md)." >&2
   exit 1
 fi

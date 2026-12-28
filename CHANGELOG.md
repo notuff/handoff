@@ -8,6 +8,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 - A plugin icon: two terminal windows, one session handing over to the next.
 
+### Changed
+
+- The checker moved from `bin/` to `libexec/`, because claude.ai refuses plugins with files in `bin/`. The hooks and skills now run it by its path, so it is no longer on the Bash tool's PATH.
+
 ## [0.1.1] - 2026-12-24
 
 ### Changed
