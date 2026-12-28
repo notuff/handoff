@@ -28,8 +28,24 @@ type Input struct {
 
 	// SessionStart only. The last two come when a chat is reopened.
 	Source        string `json:"source"`
-	ContextTokens int    `json:"context_tokens"`
+	ContextTokens Count  `json:"context_tokens"`
 	CacheExpired  bool   `json:"prompt_cache_likely_expired"`
+}
+
+// Count is a number in the hook input. It also reads a number written with a
+// fraction or an exponent, such as 150000.0, and takes anything else as 0, so
+// that one odd field never makes the hook drop its whole input.
+type Count int
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (c *Count) UnmarshalJSON(b []byte) error {
+	var f float64
+	if json.Unmarshal(b, &f) != nil || f < 0 || f > 1e15 {
+		*c = 0
+		return nil
+	}
+	*c = Count(f)
+	return nil
 }
 
 // Mode says what the Stop hook does with a new error.

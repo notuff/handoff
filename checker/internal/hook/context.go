@@ -139,10 +139,10 @@ func about(tokens int) string {
 // no longer in the prompt cache, "" when there is nothing to say.
 func coldChat(p *check.Project, in Input, behind string) string {
 	limit := p.Config.OffloadAt
-	if limit <= 0 || !in.CacheExpired || in.ContextTokens < limit {
+	if limit <= 0 || !in.CacheExpired || int(in.ContextTokens) < limit {
 		return ""
 	}
-	msg := "handoff: this chat holds " + about(in.ContextTokens) + " and is no longer cached, so your next message has to process all of it again. "
+	msg := "handoff: this chat holds " + about(int(in.ContextTokens)) + " and is no longer cached, so your next message has to process all of it again. "
 	switch {
 	case !p.WorkingFilled():
 		return msg + "For something new, /clear starts with a small chat. HANDOFF.md names no open task, so what only this chat knows would be lost."

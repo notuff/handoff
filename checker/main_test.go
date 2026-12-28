@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/notuff/handoff/checker/internal/check"
 )
 
 // The settings of the person who runs the tests must not count.
@@ -402,7 +405,7 @@ func TestHooksReadClaudeCodesInput(t *testing.T) {
 
 // Claude Code starts the hooks without a shell (exec form), so that they also
 // work on Windows without Git Bash. "command" must then be a file: the script
-// bin/handoff-check, and next to it handoff-check.exe on Windows.
+// libexec/handoff-check, and next to it handoff-check.exe on Windows.
 func TestPluginHooksRun(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "hooks", "hooks.json"))
 	if err != nil {
@@ -424,7 +427,7 @@ func TestPluginHooksRun(t *testing.T) {
 			t.Fatalf("%s: want one hook", event)
 		}
 		h := file.Hooks[event][0].Hooks[0]
-		if h.Command != "${CLAUDE_PLUGIN_ROOT}/bin/handoff-check" || len(h.Args) == 0 {
+		if h.Command != "${CLAUDE_PLUGIN_ROOT}/libexec/handoff-check" || len(h.Args) == 0 {
 			t.Errorf("%s: not in exec form: %q %q", event, h.Command, h.Args)
 			continue
 		}
@@ -432,5 +435,56 @@ func TestPluginHooksRun(t *testing.T) {
 		if code := run(h.Args, strings.NewReader(`{"cwd":`+jsonString(t.TempDir())+`}`), &out, &errOut); code != 0 || errOut.Len() > 0 {
 			t.Errorf("%s: exit %d, stderr %q", event, code, errOut.String())
 		}
+	}
+}
+
+// One odd field, or a long last answer, must not make the hook drop its input:
+// a secret in HANDOFF.md would then go unreported.
+func TestHooksReadOddInput(t *testing.T) {
+	root := t.TempDir()
+	general := strings.Replace(codingHandoff, "**Profile:** coding", "**Profile:** general", 1)
+	writeFile(t, root, "HANDOFF.md", general+"\n- password: Zx9qT4mK8vB2nR7w\n")
+	writeFile(t, root, "CLAUDE.md", claudeText)
+	cwd := `"cwd": ` + jsonString(root)
+	for name, in := range map[string]string{
+		"context_tokens with a fraction": `{` + cwd + `, "session_id": "a", "context_tokens": 150000.0}`,
+		"context_tokens as text":         `{` + cwd + `, "session_id": "a", "context_tokens": "150000"}`,
+		"a 1.1 MB last answer":           `{` + cwd + `, "session_id": "a", "last_assistant_message": "` + strings.Repeat("x", 1100000) + `"}`,
+	} {
+		var out, errOut bytes.Buffer
+		if code := run([]string{"hook", "stop"}, strings.NewReader(in), &out, &errOut); code != 0 || errOut.Len() > 0 {
+			t.Errorf("%s: exit %d, stderr %q", name, code, errOut.String())
+		}
+		if !strings.Contains(out.String(), "S001") {
+			t.Errorf("%s: the secret was not reported: %q", name, out.String())
+		}
+	}
+
+	writeFile(t, root, "HANDOFF.md", general)
+	var out, errOut bytes.Buffer
+	in := `{` + cwd + `, "source": "resume", "context_tokens": 182340.0, "prompt_cache_likely_expired": true}`
+	if code := run([]string{"hook", "session-start"}, strings.NewReader(in), &out, &errOut); code != 0 || !strings.Contains(out.String(), "182,000") {
+		t.Errorf("session-start with 182340.0: exit %d, output %q, stderr %q", code, out.String(), errOut.String())
+	}
+
+	if _, err := readInput(strings.NewReader(`{"cwd": "x"`)); err == nil {
+		t.Error("cut-off JSON: want an error")
+	}
+}
+
+// New files count as work also when git is set to leave them out of status.
+func TestRealGitListsNewFilesWithShowUntrackedNo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	root := t.TempDir()
+	git(t, root, "init", "-q")
+	git(t, root, "config", "status.showUntrackedFiles", "no")
+	writeFile(t, root, "a.txt", "a\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "start")
+	writeFile(t, root, "new.go", "package x\n")
+	if got := check.NewRealGit(root).Changed(); !slices.Contains(got, "new.go") {
+		t.Fatalf("Changed() = %q, want new.go in it", got)
 	}
 }

@@ -74,17 +74,24 @@ type ConfigProblem struct {
 	Unreadable bool // the whole file cannot be read now
 }
 
-// LoadConfig reads the global file (if any), then the project's
-// .handoff.toml. A line that cannot be read costs only that line: the other
-// settings, such as private = true, still count.
+// LoadConfig reads the global file (if any), then each .handoff.toml from the
+// top of the git work tree down to the project's own, so that settings at the
+// top of a monorepo also count in a project below it and the nearest file
+// wins. A line that cannot be read costs only that line: the other settings,
+// such as private = true, still count.
 func LoadConfig(root, globalPath string) (Config, []ConfigProblem) {
 	c := Defaults()
 	var problems []ConfigProblem
-	for _, p := range []string{globalPath, filepath.Join(root, ConfigFile)} {
+	for _, p := range append([]string{globalPath}, projectConfigs(root)...) {
 		if p == "" {
 			continue
 		}
 		file := filepath.Base(p)
+		if p != globalPath {
+			if rel, err := filepath.Rel(root, p); err == nil {
+				file = filepath.ToSlash(rel)
+			}
+		}
 		data, err := ReadFile(p)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -108,6 +115,26 @@ func LoadConfig(root, globalPath string) (Config, []ConfigProblem) {
 		}
 	}
 	return c, problems
+}
+
+// projectConfigs lists the .handoff.toml files that apply to root, outermost
+// first: those in the folders from the top of its git work tree down to root.
+// It does not start git.
+func projectConfigs(root string) []string {
+	paths := []string{filepath.Join(root, ConfigFile)}
+	top, _ := GitDir(root)
+	if top == "" {
+		return paths
+	}
+	for d := root; d != top; {
+		up := filepath.Dir(d)
+		if up == d {
+			break
+		}
+		d = up
+		paths = append([]string{filepath.Join(d, ConfigFile)}, paths...)
+	}
+	return paths
 }
 
 // set applies one setting. It returns "" when that worked, else what is

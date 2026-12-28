@@ -123,13 +123,14 @@ func (g *RealGit) BranchExists(name string) bool {
 }
 
 // State returns HEAD, the branch and the working tree in one git call, as
-// `git status --porcelain=v2 --branch` with paths relative to root. It is ""
+// `git status --porcelain=v2 --branch` with paths relative to root, new files
+// included even when status.showUntrackedFiles is no. It is ""
 // outside a repository.
 func (g *RealGit) State() string {
 	if g.state == nil {
 		out := ""
 		if top, _ := GitDir(g.root); top != "" {
-			out, _ = g.run("-c", "core.quotepath=false", "-c", "status.relativePaths=true", "status", "--porcelain=v2", "--branch")
+			out, _ = g.run("-c", "core.quotepath=false", "-c", "status.relativePaths=true", "status", "--porcelain=v2", "--branch", "--untracked-files=normal")
 			out = strings.ReplaceAll(out, "\r\n", "\n")
 		}
 		g.state = &out
