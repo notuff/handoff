@@ -118,3 +118,26 @@ func TestConfigProblemsDoNotRepeatValues(t *testing.T) {
 		t.Fatalf("got %q", problems)
 	}
 }
+
+// In a monorepo, settings at the top of the work tree count in a project
+// below it, and the project's own file wins where both set something.
+func TestLoadConfigReadsSettingsAboveTheProject(t *testing.T) {
+	root := tree(t, ".git/", "apps/web/HANDOFF.md")
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".handoff.toml", "auto = false\nstop_mode = \"warn\"\nstale_days = nine\n")
+	write("apps/web/.handoff.toml", "stop_mode = \"block\"\n")
+	c, problems := LoadConfig(filepath.Join(root, "apps", "web"), "")
+	if c.Auto || c.StopMode != "block" {
+		t.Errorf("got auto = %v, stop_mode = %q; want false and block", c.Auto, c.StopMode)
+	}
+	if len(problems) != 1 || problems[0].File != "../../.handoff.toml" || problems[0].Line != 3 {
+		t.Errorf("problems: %+v", problems)
+	}
+	if c, _ := LoadConfig(root, ""); c.Auto || c.StopMode != "warn" {
+		t.Errorf("at the top: auto = %v, stop_mode = %q", c.Auto, c.StopMode)
+	}
+}

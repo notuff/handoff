@@ -30,15 +30,15 @@ The checker, `handoff-check`, is written in Go with no outside dependencies. Its
 - `internal/hook/`: the SessionStart, PreCompact and Stop hooks, and their cache
 - `testdata/`: one folder per rule with passing and failing fixtures (see `checker/testdata/README.md`)
 
-Test, then build the binary for your platform into `bin/dist/`, where `bin/handoff-check` looks for it:
+Test, then build the binary for your platform into `libexec/dist/`, where `libexec/handoff-check` looks for it:
 
 ```
 cd checker
 go test ./...
-go build -o ../bin/dist/handoff-check-<os>-<arch>[.exe] .
+go build -o ../libexec/dist/handoff-check-<os>-<arch>[.exe] .
 ```
 
-`<os>` is `windows`, `darwin` or `linux`; `<arch>` is `amd64` or `arm64`. On Windows, build it to `../bin/handoff-check.exe` as well: Claude Code starts the hooks without a shell, so it cannot use the script there. Then check the plugin with `claude plugin validate .` from the repo root, and try it with `claude --plugin-dir .`.
+`<os>` is `windows`, `darwin` or `linux`; `<arch>` is `amd64` or `arm64`. On Windows, build it to `../libexec/handoff-check.exe` as well: Claude Code starts the hooks without a shell, so it cannot use the script there. Then check the plugin with `claude plugin validate .` from the repo root, and try it with `claude --plugin-dir .`.
 
 A new rule needs a `pass` and a `fail` fixture; the tests fail without them. Keep the version in `.claude-plugin/plugin.json` and in `checker/main.go` the same: CI checks this.
 

@@ -65,24 +65,24 @@ jobs:
         working-directory: checker
         run: |
           version=$(jq -r .version ../.claude-plugin/plugin.json)
-          mkdir -p ../bin/dist
+          mkdir -p ../libexec/dist
           for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
             os=${target%/*}; arch=${target#*/}
             ext=""; [ "$os" = windows ] && ext=".exe"
-            out="../bin/dist/handoff-check-$os-$arch$ext"
+            out="../libexec/dist/handoff-check-$os-$arch$ext"
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$out" .
             echo "built $out"
           done
-          cd ../bin/dist && sha256sum handoff-check-* > SHA256SUMS && cat SHA256SUMS
+          cd ../libexec/dist && sha256sum handoff-check-* > SHA256SUMS && cat SHA256SUMS
       - name: Smoke test the Linux binary through the wrapper
         run: |
-          chmod +x bin/handoff-check bin/dist/handoff-check-linux-amd64
-          bin/handoff-check version
-          bin/handoff-check rules
+          chmod +x libexec/handoff-check libexec/dist/handoff-check-linux-amd64
+          libexec/handoff-check version
+          libexec/handoff-check rules
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: handoff-check
-          path: bin/dist/
+          path: libexec/dist/
           if-no-files-found: error
 
   release:
@@ -98,21 +98,21 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: handoff-check
-          path: bin/dist
+          path: libexec/dist
       # Plugin installs copy the git repo, and main keeps no binaries. So each
       # version tag adds a commit to the release branch that holds the tagged
-      # tree plus bin/dist/. marketplace.json points the plugin at that branch.
-      # The hooks start bin/handoff-check without a shell, and Windows cannot
-      # run that script: there it finds bin/handoff-check.exe.
+      # tree plus libexec/dist/. marketplace.json points the plugin at that branch.
+      # The hooks start libexec/handoff-check without a shell, and Windows cannot
+      # run that script: there it finds libexec/handoff-check.exe.
       # The commit's parents are the previous release commit and the tag, so
       # the branch only moves forward and is never force-pushed.
       - name: Commit the binaries to the release branch
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cp bin/dist/handoff-check-windows-amd64.exe bin/handoff-check.exe
-          git add -f bin/dist bin/handoff-check.exe
-          for f in bin/dist/handoff-check-linux-* bin/dist/handoff-check-darwin-*; do
+          cp libexec/dist/handoff-check-windows-amd64.exe libexec/handoff-check.exe
+          git add -f libexec/dist libexec/handoff-check.exe
+          for f in libexec/dist/handoff-check-linux-* libexec/dist/handoff-check-darwin-*; do
             git update-index --chmod=+x "$f"
           done
           tree=$(git write-tree)
@@ -130,4 +130,4 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           awk -v head="## [$version]" 'index($0, head) == 1 {on = 1; next} on && /^## \[/ {exit} on && /^\[[^]]+\]: / {exit} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" bin/dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" libexec/dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

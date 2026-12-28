@@ -4,9 +4,23 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
 ### Added
 
 - A plugin icon: two terminal windows, one session handing over to the next.
+
+### Changed
+
+- The checker moved from `bin/` to `libexec/`, because claude.ai refuses plugins with files in `bin/`. The hooks and skills now run it by its path, so it is no longer on the Bash tool's PATH.
+
+### Fixed
+
+- The hooks said nothing, and so missed a secret in `HANDOFF.md`, when their input was over 1 MB, which a long last answer can make, or when one field had an unexpected form, such as `context_tokens` written as `150000.0`. They now read input of any size up to 64 MB and keep the other fields when one is odd.
+- In a project without git, the hooks did nothing in a subfolder, so the Stop hook missed a secret in `HANDOFF.md` when Claude worked in `src/`. They now look up to the nearest folder with `HANDOFF.md` or `.handoff.toml`, but not above the home folder.
+- In a project in a subfolder of a git repository, a `.handoff.toml` at the top of the repository had no effect. Settings files now count from the top of the work tree down to the project, and the nearest one wins.
+- After merging a local branch whose commits were already asked about, with a fast-forward, the Stop hook asked about them again. A fast-forward to commits made in this repository no longer counts; one to fetched commits still does.
+- With `status.showUntrackedFiles=no` in git's settings, new files did not count as changed files. The hooks now ask git for them anyway.
 
 ## [0.1.1] - 2026-12-24
 
@@ -77,7 +91,8 @@ First release. The format in `SPEC.md` may still change.
 - Templates for six profiles (coding, docs, research, data, ops, general); `/handoff:init` uses `coding` or `general`.
 - Prebuilt checker binaries for Windows, macOS and Linux (amd64 and arm64), so no runtime is needed.
 
-[Unreleased]: https://github.com/notuff/handoff/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/notuff/handoff/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/notuff/handoff/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/notuff/handoff/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/notuff/handoff/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/notuff/handoff/releases/tag/v0.0.1

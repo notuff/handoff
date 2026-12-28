@@ -1,4 +1,4 @@
 # Build output
-bin/dist/
-/bin/handoff-check.exe
+libexec/dist/
+/libexec/handoff-check.exe
 dist/

@@ -7,7 +7,7 @@ description: Close the current task. Moves every item under "Still to move" in H
 
 Close a task without losing what was learned. Lasting notes move from `HANDOFF.md` into `CLAUDE.md` first; only then is `HANDOFF.md` reset. The format is in `${CLAUDE_PLUGIN_ROOT}/SPEC.md`.
 
-Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `handoff-check`: the plugin puts it on the Bash tool's PATH (if the bare name is not found, run `"${CLAUDE_PLUGIN_ROOT}/bin/handoff-check"`).
+Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `"${CLAUDE_PLUGIN_ROOT}/libexec/handoff-check"`: it is not on PATH, so run it by that path wherever these steps say `handoff-check` (in PowerShell, `& "${CLAUDE_PLUGIN_ROOT}/libexec/handoff-check.exe"`).
 
 ## Hard rules
 

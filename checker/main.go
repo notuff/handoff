@@ -4,20 +4,38 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/notuff/handoff/checker/internal/check"
 	"github.com/notuff/handoff/checker/internal/hook"
 )
 
+// maxInput bounds what a hook reads from stdin. Claude Code puts the last
+// answer in the Stop hook's input, so it can be far bigger than the few fields
+// used here.
+const maxInput = 64 << 20
+
+// readInput decodes the hook's JSON input. A field of an unexpected type is
+// left at its zero value instead of losing the rest, and empty input is an
+// empty Input.
+func readInput(r io.Reader) (hook.Input, error) {
+	var in hook.Input
+	err := json.NewDecoder(io.LimitReader(r, maxInput)).Decode(&in)
+	var typeErr *json.UnmarshalTypeError
+	if err == nil || errors.Is(err, io.EOF) || errors.As(err, &typeErr) {
+		return in, nil
+	}
+	return in, err
+}
+
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.1.1"
+var version = "0.1.2"
 
 const usage = `handoff-check checks HANDOFF.md and CLAUDE.md in a project.
 
@@ -178,12 +196,10 @@ func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int
 		*mode = string(hook.Warn)
 	}
 
-	var in hook.Input
-	if data, err := io.ReadAll(io.LimitReader(stdin, 1<<20)); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		if err := json.Unmarshal(data, &in); err != nil {
-			fmt.Fprintln(stderr, "handoff-check: hook input is not JSON:", err)
-			return 0
-		}
+	in, err := readInput(stdin)
+	if err != nil {
+		fmt.Fprintln(stderr, "handoff-check: hook input is not JSON:", err)
+		return 0
 	}
 	root, today, global, err := c.resolve(in.Cwd)
 	if err != nil {

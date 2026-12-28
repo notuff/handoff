@@ -87,6 +87,14 @@ func (r *repo) move(action string, files ...string) {
 
 func (r *repo) commit(files ...string) { r.move("commit: work", files...) }
 
+// fastForward merges branch into the checked-out one, which has no commits of
+// its own.
+func (r *repo) fastForward(branch string) {
+	from, to := r.heads[r.branch], r.heads[branch]
+	r.heads[r.branch] = to
+	r.log(from, to, "merge "+branch+": Fast-forward")
+}
+
 func (r *repo) checkout(branch string) {
 	from, old := r.heads[r.branch], r.branch
 	if _, ok := r.heads[branch]; !ok {
@@ -353,6 +361,20 @@ func TestPulledCommitsAreNotWork(t *testing.T) {
 	s.want("a reset", silent, silent)
 	s.move("merge feature: Fast-forward")
 	s.want("a merge", true, false)
+}
+
+// Merging a local branch whose commits were asked about brings nothing new.
+func TestFastForwardToCommitsMadeHereIsNotWork(t *testing.T) {
+	s := newSession(t, open)
+	s.stop()
+	s.checkout("feature")
+	s.commit("notes.md")
+	s.want("commit on feature", true, false)
+	s.handoff(strings.Replace(open, task, task+" The notes are on feature.", 1))
+	s.stop()
+	s.checkout("main")
+	s.fastForward("feature")
+	s.want("fast-forward to it on main", silent, silent)
 }
 
 func TestCommitOfOnlyTheHandoffIsNotWork(t *testing.T) {
