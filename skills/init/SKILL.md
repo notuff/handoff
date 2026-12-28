@@ -24,7 +24,7 @@ Templates are in `${CLAUDE_PLUGIN_ROOT}/templates/`. The checker is `"${CLAUDE_P
    - `HANDOFF.md` exists: say so, do not write it, and skip to step 6 (CLAUDE.md) and step 8 (check).
    - `CLAUDE.md` exists and already has a heading that starts with `Working across`: leave it alone.
 
-3. **Detect the profile.** Version 0.1.1 ships two profiles: `coding` and `general`.
+3. **Detect the profile.** Version 0.1.2 ships two profiles: `coding` and `general`.
    - `coding` when the root (or a direct subfolder) holds any of: `go.mod`, `package.json`, `pyproject.toml`, `setup.py`, `Cargo.toml`, `*.csproj`, `*.sln`, `pom.xml`, `build.gradle`, `Gemfile`, `composer.json`, `Makefile`, or a `src/` folder.
    - `general` when none of these match.
    - If the folder looks like another kind of project (mostly `.md` or `.docx` files, `.bib` files, notebooks and data files, Terraform or Kubernetes files), say that the docs, research, data and ops profiles come in a later version, and propose `general` for now.

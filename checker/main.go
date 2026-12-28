@@ -35,7 +35,7 @@ func readInput(r io.Reader) (hook.Input, error) {
 }
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.1.1"
+var version = "0.1.2"
 
 const usage = `handoff-check checks HANDOFF.md and CLAUDE.md in a project.
 
